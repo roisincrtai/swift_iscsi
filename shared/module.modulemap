@@ -1,0 +1,13 @@
+module IscsiShared {
+    header "iscsi/iscsi_types.h"
+    header "iscsi/iscsi_pdu.h"
+    header "iscsi/iscsi_auth.h"
+    header "iscsi/iscsi_logger.h"
+    header "scsi/scsi_command.h"
+    header "net/platform.h"
+    header "net/tcp_server.h"
+    header "net/tcp_connection.h"
+
+    requires cplusplus
+    export *
+}

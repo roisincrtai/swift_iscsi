@@ -1,0 +1,17 @@
+module HPiSCSICxx {
+    // Target C++ classes
+    header "../iscsi/iscsi_target.h"
+    header "../iscsi/iscsi_target_session.h"
+    header "../iscsi/iscsi_portal.h"
+    header "../iscsi/iscsi_target_connection.h"
+    header "../iscsi/session_context.h"
+    header "../config/iscsi_config.h"
+    header "../config/target_config_manager.h"
+    header "../storage/disk_manager.h"
+    header "../storage/virtual_disk_store.h"
+    header "../lun/lun_manager.h"
+    header "../version.h"
+
+    requires cplusplus
+    export *
+}

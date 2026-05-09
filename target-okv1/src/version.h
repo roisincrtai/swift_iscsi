@@ -1,0 +1,13 @@
+#ifndef HPISCSI_TARGET_VERSION_H
+#define HPISCSI_TARGET_VERSION_H
+
+// HPiSCSI Target version
+// Change these before each release.
+
+#define HPISCSI_TARGET_VERSION_MAJOR  0
+#define HPISCSI_TARGET_VERSION_MINOR  3
+#define HPISCSI_TARGET_VERSION_PATCH  0
+
+#define HPISCSI_TARGET_VERSION_STRING "0.3.0"
+
+#endif /* HPISCSI_TARGET_VERSION_H */

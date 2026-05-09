@@ -1,0 +1,228 @@
+/*
+ * HPiSCSIDextUserClient.iig
+ *
+ * Per-client IOUserClient for the HPiSCSIDext HBA.
+ *
+ * Architecture (Option A — NullDriver-style, 2026-04-26 refactor):
+ *
+ *   Each UserClient instance owns exactly one iSCSI target, so the
+ *   UC's per-instance pending queues ARE the per-target queues.
+ *
+ *   Pending queues live in the UC ivars as:
+ *       std::unordered_map<uint32_t, HPiSCSIDEXTVHBAPendingSCSICmd*>  m_pendingScsiCmds;
+ *       std::unordered_map<uint32_t, HPiSCSIDEXTVHBAPendingMgmtCmd*>  m_pendingMgmtCmds;
+ *
+ *   Concurrency model (lock vs refcount):
+ *     - The UC's queueLock (IOLock, DriverKit's sleeping mutex)
+ *       guards MUTATION of the maps and the OSAction* callback
+ *       handles.  IOLock is the DriverKit-native sleeping mutex
+ *       (DriverKit's libc++ subset does not ship <mutex>) — bridge
+ *       calls cross
+ *       process boundaries via MIG with kernel context switches,
+ *       so spinning would burn CPU on a preempted holder.
+ *     - The cmd struct itself does NOT carry a refcount.  The map
+ *       is the sole owner; lookup-by-integer-tag returns either the
+ *       pointer or a benign miss ("already processed; warn +
+ *       ignore").  Pattern: lock → find → erase → unlock → use →
+ *       delete.
+ *     - HPiSCSIDextUserClient*, IOMemoryDescriptor*, and OSAction*
+ *       members of the cmd are touched by multiple systems (the
+ *       SCSI framework, MIG context, bridge mapping process), so
+ *       each gets a paired IOKit retain in the cmd ctor and release
+ *       in the cmd dtor.
+ *
+ *   Submission semantics: insertion into the pending queue IS the
+ *   submission point.  enqueueTask returns once the cmd is in the
+ *   queue + AsyncCompletion has been fired.  No spin-wait, no
+ *   bridge ack handshake.
+ *
+ *   Per-task data buffers are zero-copy: each cmd owns the SCSI
+ *   framework's IOMemoryDescriptor (returned by UserGetDataBuffer).
+ *   The bridge maps it via IOConnectMapMemory64(memType =
+ *   0x80000000 | taskTag) — the DEXT's CopyClientMemoryForType_Impl
+ *   decodes the bit-31 prefix, looks the cmd up by exact taskTag,
+ *   and returns the descriptor.
+ *
+ *   AsyncCompletion(action, status, scalars, count) is the wire
+ *   transport for both SCSI and task-mgmt submission paths; there
+ *   are NO shared-memory rings.
+ *
+ * Multiple concurrent UserClient connections are supported — one per
+ * iSCSI target the app connects to.
+ */
+
+#ifndef HPiSCSIDextUserClient_iig
+#define HPiSCSIDextUserClient_iig
+
+#include <Availability.h>
+#include <DriverKit/IOUserClient.iig>
+#include <DriverKit/IOBufferMemoryDescriptor.h>
+#include <DriverKit/IODispatchQueue.iig>
+
+class HPiSCSIDextVHBA;
+
+class HPiSCSIDextUserClient : public IOUserClient
+{
+public:
+
+    virtual bool init() override;
+    virtual void free() override;
+
+    virtual kern_return_t
+    Start(IOService * provider) override;
+
+    virtual kern_return_t
+    Stop(IOService * provider) override;
+
+    virtual kern_return_t
+    ExternalMethod(
+        uint64_t                    selector,
+        IOUserClientMethodArguments * arguments,
+        const IOUserClientMethodDispatch * dispatch,
+        OSObject *                  target,
+        void *                      reference) override;
+
+    virtual kern_return_t
+    CopyClientMemoryForType(
+        uint64_t                    type,
+        uint64_t *                  options,
+        IOMemoryDescriptor **       memory) override;
+
+    /* ---------- LOCALONLY methods (called by HBA) ---------- */
+
+    /*!
+     * @brief Submit a SCSI task to the bridge via AsyncCompletion.
+     *
+     * Called by the HBA's UserProcessParallelTask when a task arrives
+     * for a target owned by this client.  The implementation:
+     *   1. Allocates a fresh HPiSCSIDEXTVHBAPendingSCSICmd via `new`
+     *      and emplaces it into m_pendingScsiCmds under queueLock
+     *      (mutation guard only — the map is the sole owner of the
+     *      raw pointer).
+     *   2. Retains the SCSI framework's IOMemoryDescriptor + the
+     *      OSAction completion + the UC pointer in the cmd ctor;
+     *      the cmd dtor releases all three when delete cmd runs
+     *      (after erase from the map).
+     *   3. Calls AsyncCompletion(ivars->ioTaskCallbackAction, ...)
+     *      packing the descriptor into kHPiSCSIDextTaskAsyncSlotCount
+     *      uint64 scalars.
+     *
+     * Returns kIOReturnSuccess as soon as the cmd is queued + the
+     * AsyncCompletion has been fired.  The framework gets
+     * Request_In_Process and dispatches the next task immediately.
+     *
+     * If no callback is registered yet, returns kIOReturnNotReady;
+     * the VHBA caller fails the task back to the framework.  If
+     * allocation fails (kIOReturnNoMemory), same surface.
+     */
+    kern_return_t
+    enqueueTask(
+        uint64_t                    targetID,
+        uint64_t                    controllerTaskID,
+        const uint8_t *             cdb,
+        uint8_t                     cdbLength,
+        uint8_t                     dataDirection,
+        uint32_t                    transferLength,
+        uint32_t                    timeoutMs,
+        uint64_t                    lun,
+        OSAction *                  completionAction,
+        IOBufferMemoryDescriptor *  dataBufDesc) LOCALONLY;
+
+    /*!
+     * @brief Complete a task that the bridge has finished processing.
+     * Called from ExternalMethod(kHPiSCSIDextCompleteScsiCmd).
+     *
+     * Pattern: lock queueLock; find by taskTag; erase from map;
+     * unlock; complete via ParallelTaskCompletion lock-free; delete
+     * cmd.  A miss is benign (the cmd was already drained) — log
+     * + return Success.
+     */
+    kern_return_t
+    completeTaskFromApp(const void * completion, uint32_t compSize) LOCALONLY;
+
+    /*!
+     * @brief Complete a task management request.
+     * Called from ExternalMethod(kHPiSCSIDextCompleteTaskMgmt).
+     */
+    kern_return_t
+    completeTaskMgmtFromApp(const void * completion, uint32_t compSize) LOCALONLY;
+
+    /*!
+     * @brief Drain all pending SCSI + mgmt cmds with failure status.
+     * Called during client teardown / userRemoveTarget.  Iterates
+     * each map under queueLock, snapshotting + erasing one entry
+     * at a time, then completing it lock-free; finally deletes the
+     * cmd.
+     */
+    void
+    drainPendingTasks() LOCALONLY;
+
+    /*!
+     * @brief Submit a task management request (ABORT TASK, LUN RESET, etc.)
+     * to the bridge via AsyncCompletion on taskMgmtCallbackAction.
+     * Called by the HBA's UserAbortTaskRequest / UserLogicalUnitResetRequest
+     * etc.  Returns kIOReturnNotReady if the bridge has not registered the
+     * task-mgmt callback yet.
+     */
+    kern_return_t
+    enqueueTaskMgmt(
+        uint32_t                    mgmtTag,
+        uint32_t                    targetID,
+        uint64_t                    lun,
+        uint8_t                     function,
+        uint32_t                    refTaskTag) LOCALONLY;
+
+    /*!
+     * @brief Install or clear the UC's owned target pointer.
+     *
+     * Called by HPiSCSIDextVHBA::userCreateTarget (with non-null t)
+     * after the target struct is installed in the VHBA's targets[]
+     * slot.  Called again by HPiSCSIDextVHBA::userRemoveTarget (with
+     * nullptr) before the target is deleted, so the UC drops its
+     * pointer to the about-to-be-freed struct.
+     *
+     * The mutation is guarded by the UC's ucLock.
+     */
+    void
+    setOwnedTarget(struct HPiSCSIDextTarget * t) LOCALONLY;
+
+    /*!
+     * @brief Read the UC's owned target pointer.
+     *
+     * Caller must already hold a reference (via targetTryRetain) or
+     * be operating in a context where the UC's lifetime guarantees
+     * the target exists.  No lock — workQueue serialises mutations.
+     */
+    struct HPiSCSIDextTarget *
+    ownedTarget() LOCALONLY;
+
+    /*!
+     * @brief Inner body of ExternalMethod, executed on VHBA's workQueue.
+     *
+     * 2026-05-09 single-work-queue refactor: ExternalMethod's outer
+     * shell DispatchSyncs onto VHBA::workQueueRef(), then calls this
+     * helper.  All ExternalMethod state mutation runs serialised on
+     * workQueue, eliminating the need for ucLock / target locks.
+     * See HPiSCSIDextInternal.h "No locks — single-work-queue
+     * serialisation".
+     */
+    kern_return_t
+    externalMethodOnWorkQueue(
+        uint64_t                            selector,
+        IOUserClientMethodArguments *       arguments,
+        const IOUserClientMethodDispatch *  dispatch,
+        OSObject *                          target,
+        void *                              reference) LOCALONLY;
+
+    /*!
+     * @brief Inner body of CopyClientMemoryForType, executed on
+     * VHBA's workQueue.  Same rationale as externalMethodOnWorkQueue.
+     */
+    kern_return_t
+    copyClientMemoryForTypeOnWorkQueue(
+        uint64_t                    type,
+        uint64_t *                  options,
+        IOMemoryDescriptor **       memory) LOCALONLY;
+};
+
+#endif /* HPiSCSIDextUserClient_iig */

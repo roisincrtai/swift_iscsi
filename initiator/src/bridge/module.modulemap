@@ -1,0 +1,14 @@
+module HPiSCSIInitiatorCxx {
+    header "../config/config_manager.h"
+    header "../iscsi/iscsi_connection.h"
+    header "../iscsi/iscsi_session.h"
+    header "../iscsi/iscsi_session_context.h"
+    header "../iscsi/iscsi_discovery.h"
+    header "../iscsi/iscsi_initiator.h"
+    header "../bridge/initiator_bridge.h"
+    header "../driver_loader/macos/dext_bridge.h"
+    header "../version.h"
+
+    requires cplusplus
+    export *
+}

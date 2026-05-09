@@ -1,0 +1,496 @@
+/*
+ * HPiSCSIDextVHBA.iig
+ *
+ * DriverKit SCSI HBA — userspace equivalent of HPiSCSIVirtualHBA (kext).
+ *
+ * Subclasses IOUserSCSIParallelInterfaceController to present iSCSI targets
+ * as native SCSI devices. Same "thin relay" architecture as the kext:
+ *   - Receives SCSI CDBs from macOS via UserProcessParallelTask
+ *   - Queues CDBs to a shared ring buffer
+ *   - Qt initiator app fetches CDBs, sends via iSCSI, returns responses
+ *   - DEXT completes tasks back to macOS SCSI stack via ParallelTaskCompletion
+ *
+ * All iSCSI protocol work (login, PDUs, TCP) remains in the Qt app.
+ * This DEXT only handles the HBA interface and task relay.
+ *
+ * Single-personality architecture (Apple NullDriver pattern):
+ *   VHBA matches IOUserResources directly (no FakeHW nub).
+ *   IOClass = IOUserSCSIParallelInterfaceController (kernel proxy)
+ *   IOUserClass = HPiSCSIDextVHBA (this class)
+ *
+ * UserClient:
+ *   Specified via UserClientProperties in Info.plist
+ *   (IOClass=IOUserUserClient, IOUserClass=HPiSCSIDextUserClient).
+ *   When the app calls IOServiceOpen(), NewUserClient is called which
+ *   uses Create(this, "UserClientProperties", &client) to instantiate
+ *   HPiSCSIDextUserClient (per NullDriver pattern).
+ *
+ * Dispatch queues (3-queue model per Apple recommendation):
+ *   1. Default Queue — kernel→DEXT callbacks (UserProcessParallelTask,
+ *      UserInitializeTargetForID, etc.)
+ *   2. AuxiliaryQueue — UserCreateTargetForID / UserDestroyTargetForID
+ *      (must not run on Default Queue to avoid deadlock)
+ *   3. InterruptQueue — completion handling (future use)
+ *
+ * Async completion model:
+ *   UserProcessParallelTask receives an OSAction *completion.
+ *   We retain the action and later call ParallelTaskCompletion(action, response)
+ *   with a filled SCSIUserParallelResponse struct.
+ */
+
+#ifndef HPiSCSIDextVHBA_iig
+#define HPiSCSIDextVHBA_iig
+
+#include <Availability.h>
+#include <DriverKit/IOService.iig>
+#include <SCSIControllerDriverKit/IOUserSCSIParallelInterfaceController.iig>
+
+/*
+ * Shared types (selectors, snapshot struct).  HPiSCSIDextVhbaStatsSnapshot
+ * is referenced below by the LOCALONLY fillVhbaStats helper, so the
+ * iig parser needs to see its definition.
+ */
+#include "HPiSCSIDextSharedTypes.h"
+
+class HPiSCSIDextUserClient;
+
+class HPiSCSIDextVHBA : public IOUserSCSIParallelInterfaceController
+{
+public:
+
+    /* ---------- IOService lifecycle ---------- */
+
+    virtual bool init() override;
+    virtual void free() override;
+
+    virtual kern_return_t
+    Start(IOService * provider) override;
+
+    virtual kern_return_t
+    Stop(IOService * provider) override;
+
+    /*!
+     * @brief Create a UserClient when the app calls IOServiceOpen().
+     *
+     * Per NullDriver pattern: calls Create(this, "UserClientProperties", &client)
+     * to instantiate HPiSCSIDextUserClient from the UserClientProperties dict
+     * in Info.plist.
+     */
+    virtual kern_return_t
+    NewUserClient(uint32_t type, IOUserClient ** userClient) override;
+
+    /* ---------- Public pure virtuals ---------- */
+
+    virtual kern_return_t
+    UserDoesHBASupportSCSIParallelFeature(
+        uint32_t        theValue,
+        bool *          result) override;
+
+    virtual kern_return_t
+    UserInitializeTargetForID(
+        SCSITargetIdentifier    targetID) override;
+
+    virtual kern_return_t
+    UserDoesHBAPerformAutoSense(
+        bool *          result) override;
+
+    virtual kern_return_t
+    UserDoesHBASupportMultiPathing(
+        bool *          result) override;
+
+    virtual kern_return_t
+    UserReportHBAHighestLogicalUnitNumber(
+        uint64_t *      value) override;
+
+    /* SCSI SAM task management */
+
+    virtual kern_return_t
+    UserAbortTaskRequest(
+        uint64_t    theT,
+        uint64_t    theL,
+        uint64_t    theQ,
+        uint32_t *  response) override;
+
+    virtual kern_return_t
+    UserAbortTaskSetRequest(
+        uint64_t    theT,
+        uint64_t    theL,
+        uint32_t *  response) override;
+
+    virtual kern_return_t
+    UserClearACARequest(
+        uint64_t    theT,
+        uint64_t    theL,
+        uint32_t *  response) override;
+
+    virtual kern_return_t
+    UserClearTaskSetRequest(
+        uint64_t    theT,
+        uint64_t    theL,
+        uint32_t *  response) override;
+
+    virtual kern_return_t
+    UserLogicalUnitResetRequest(
+        uint64_t    theT,
+        uint64_t    theL,
+        uint32_t *  response) override;
+
+    virtual kern_return_t
+    UserTargetResetRequest(
+        uint64_t    theT,
+        uint32_t *  response) override;
+
+    /* ---------- Protected pure virtuals ---------- */
+
+    virtual kern_return_t
+    UserReportInitiatorIdentifier(
+        uint64_t *      id) override;
+
+    virtual kern_return_t
+    UserReportHighestSupportedDeviceID(
+        uint64_t *      id) override;
+
+    virtual kern_return_t
+    UserReportMaximumTaskCount(
+        uint32_t *      count) override;
+
+    virtual kern_return_t
+    UserDoesHBAPerformDeviceManagement(
+        bool *          result) override;
+
+    virtual kern_return_t
+    UserInitializeController() override;
+
+    virtual kern_return_t
+    UserStartController() override;
+
+    /*
+     * SCSI task processing — async completion model.
+     * parallelRequest: task info (CDB, target, transfer details)
+     * response:        output service response (set before return)
+     * completion:      OSAction to retain; call ParallelTaskCompletion later
+     */
+    virtual kern_return_t
+    UserProcessParallelTask(
+        SCSIUserParallelTask    parallelRequest,
+        uint32_t *              response,
+        OSAction *              completion) override;
+
+    /* HBA I/O constraints (framework callback) */
+    virtual kern_return_t
+    UserReportHBAConstraints(
+        OSDictionary *          constraints) override;
+
+    /* DMA specification for virtual HBA */
+    virtual kern_return_t
+    UserGetDMASpecification(
+        uint64_t *              maxTransferSize,
+        uint32_t *              alignment,
+        uint8_t *               numAddressBits,
+        DMAOutputSegmentType *  segmentType) override;
+
+    /* Power state management (required per Apple docs) */
+    virtual kern_return_t
+    SetPowerState(
+        uint32_t                powerStateOrdinal) override;
+
+    /* HBA-specific task data mapping (called per task at creation) */
+    virtual kern_return_t
+    UserMapHBAData(
+        uint32_t *      uniqueTaskID) override;
+
+    /*
+     * Bundled task APIs — we opt out by returning kIOReturnUnsupported from
+     * UserMapBundledParallelTaskCommandAndResponseBuffers, so the framework
+     * uses UserProcessParallelTask instead.
+     *
+     * NOTE: For higher performance, consider migrating to bundled tasks
+     * in the future per DTS guidance (UserProcessBundledParallelTasks
+     * allows parallel I/O and buffer reuse).
+     */
+    virtual kern_return_t
+    UserMapBundledParallelTaskCommandAndResponseBuffers(
+        IOBufferMemoryDescriptor *  parallelCommandIOMemoryDescriptor,
+        IOBufferMemoryDescriptor *  parallelResponseIOMemoryDescriptor) override;
+
+    virtual void
+    UserProcessBundledParallelTasks(
+        const uint16_t      parallelRequestSlotIndices[kMaxBundledParallelTasks],
+        uint16_t            parallelRequestSlotIndicesCount,
+        OSAction *          completion) override;
+
+    /* ---------- Shared instance (LOCALONLY) ---------- */
+
+    /*!
+     * @brief Get the singleton HBA instance.
+     *
+     * The UserClient (created via UserClientProperties) uses this to reach
+     * the HBA for ExternalMethod dispatch and shared memory access.
+     */
+    static HPiSCSIDextVHBA *
+    sharedInstance() LOCALONLY;
+
+    /* ---------- UserClient interface (LOCALONLY) ---------- */
+
+    /*!
+     * @brief Register a new UserClient.  Returns a unique clientId.
+     * Multiple clients can be attached concurrently (one per iSCSI target).
+     */
+    uint32_t
+    attachUserClient(HPiSCSIDextUserClient * client) LOCALONLY;
+
+    void
+    detachUserClient(HPiSCSIDextUserClient * client) LOCALONLY;
+
+    /*!
+     * @brief Create a SCSI target on the HBA, owned by the given client.
+     * The client parameter establishes the targetID→client mapping so
+     * UserProcessParallelTask can route tasks to the correct client.
+     */
+    kern_return_t
+    userCreateTarget(const void * args, uint32_t argsSize,
+                     HPiSCSIDextUserClient * client) LOCALONLY;
+
+    kern_return_t
+    userRemoveTarget(uint32_t targetId,
+                     HPiSCSIDextUserClient * client) LOCALONLY;
+
+    /*!
+     * @brief Complete a SCSI parallel task via the framework.
+     * Called by UserClient::completeTaskFromApp after building the response.
+     */
+    void
+    completeParallelTask(OSAction * action,
+                         SCSIUserParallelResponse resp,
+                         uint32_t taskTag) LOCALONLY;
+
+    /*!
+     * @brief Complete a SCSI parallel task and release the DEXT-owned
+     *        data buffer retain before notifying the bridge.
+     *
+     * The buffer pointer, when non-null, transfers ownership of the
+     * UserGetDataBuffer +1 retain into this helper.  The release runs
+     * after ParallelTaskCompletion returns on interruptQueue.  The bridge
+     * unmaps its zero-copy userspace view before posting completion, so
+     * filesystem cache pages are not pinned through this callback.
+     */
+    void
+    completeParallelTaskAndRelease(OSAction * action,
+                                   SCSIUserParallelResponse resp,
+                                   uint32_t taskTag,
+                                   IOBufferMemoryDescriptor * dataBufDesc) LOCALONLY;
+
+    /*!
+     * @brief Get a borrowed reference to the VHBA's interruptQueue.
+     *
+     * Used by HPiSCSIDextUserClient::completeTaskFromApp to schedule
+     * the per-task IOMD release on interruptQueue (NOT ringQueue),
+     * keeping the IOMD's free path (which unblocks BSD's vnode
+     * waiters) off the completion-ring drain loop.  See the
+     * "IOMD-release-on-correct-queue" tombstone in
+     * HPiSCSIDextUserClient.cpp::completeTaskFromApp for full
+     * rationale.
+     *
+     * Returns a borrowed pointer (no retain).  Lifetime is bounded
+     * by the VHBA singleton; interruptQueue is created in
+     * UserInitializeController and released only in VHBA::free
+     * after all UCs have been torn down — safe for callers to use
+     * for the duration of any single UC method.
+     */
+    IODispatchQueue *
+    interruptQueueRef() LOCALONLY;
+
+    /*!
+     * @brief Get a borrowed reference to the VHBA's canonical work queue.
+     *
+     * Returns the IOService default queue captured by Start_Impl via
+     * GetWorkQueue().  ALL DEXT-internal state-mutating work runs on
+     * this queue.  UC entry points (ExternalMethod,
+     * CopyClientMemoryForType) DispatchSync onto it to serialise with
+     * VHBA's framework callbacks.  See HPiSCSIDextInternal.h
+     * "No locks — single-work-queue serialisation" for the
+     * architecture.
+     */
+    IODispatchQueue *
+    workQueueRef() LOCALONLY;
+
+    /*!
+     * @brief Clear an orphaned target's slot.
+     *
+     * Called by HPiSCSIDextUserClient::free when a UC is being torn
+     * down without going through the explicit RemoveTarget path —
+     * the UC has already drained the pending maps and transitioned
+     * the target to Draining.  This method just clears the VHBA's
+     * targets[t->targetId] slot under hbaLock so no further
+     * UserProcessParallelTask lookup can find it.  The caller is
+     * responsible for waiting on refCnt and deleting the target.
+     */
+    void
+    detachOrphanedTarget(struct HPiSCSIDextTarget * t) LOCALONLY;
+
+    /*!
+     * @brief Allocate the submission + completion ring buffers and
+     *        their DEXT-side mappings.
+     *
+     * Called from UserInitializeController_Impl.  Each ring is an
+     * IOBufferMemoryDescriptor sized for kHPiSCSIDextRingHeader +
+     * (entries × entryBytes) and mapped via CreateMapping.  The
+     * bridge maps the same IOMDs via IOConnectMapMemory64
+     * (memoryType = kHPiSCSIDextMemSubmissionRing /
+     * kHPiSCSIDextMemCompletionRing) — the UserClient's
+     * CopyClientMemoryForType_Impl returns the right IOMD per type.
+     */
+    kern_return_t
+    allocateRingBuffers() LOCALONLY;
+
+    /*!
+     * @brief Accessor — returns the submission ring's IOMD for the
+     * UC's CopyClientMemoryForType_Impl(memoryType=4).
+     */
+    IOBufferMemoryDescriptor *
+    submissionRingIOMD() LOCALONLY;
+
+    /*!
+     * @brief Accessor — returns the completion ring's IOMD for the
+     * UC's CopyClientMemoryForType_Impl(memoryType=5).
+     */
+    IOBufferMemoryDescriptor *
+    completionRingIOMD() LOCALONLY;
+
+    /*!
+     * @brief MIG-thread entry that dispatches drainCompletionRing
+     * onto ringQueue.  Called from the UC's ExternalMethod handler
+     * for kHPiSCSIDextWakeCompletionDrainer (selector 13).  Returns
+     * immediately so the bridge's IOConnectCallScalarMethod
+     * round-trip completes promptly.
+     */
+    void
+    drainCompletionRingFromMIG() LOCALONLY;
+
+    /*!
+     * @brief Wake all DEXT-side producers parked on scsiCmdWaitChan
+     * via IOLockWakeup(scsiCmdWaitLock, &scsiCmdWaitChan, true).
+     * The third arg is "wakeAll" — wake every blocked thread.
+     * Called from the UC's ExternalMethod handler for
+     * kHPiSCSIDextWakeSubmissionProducers (selector 14).
+     */
+    void
+    wakeSubmissionProducers() LOCALONLY;
+
+    /*!
+     * @brief Fill an HPiSCSIDextVhbaStatsSnapshot output buffer from
+     * the VHBA's atomic stats counters.  Called from the UC's
+     * ExternalMethod handler for kHPiSCSIDextGetVhbaStats (selector 17).
+     *
+     * Implementation is just std::atomic loads + ring-header atomic
+     * reads — no IOLock taken, no contention with the I/O hot path.
+     * Stats live in vhba ivars as std::atomic, so reads are non-blocking.
+     */
+    void
+    fillVhbaStats(HPiSCSIDextVhbaStatsSnapshot * out) LOCALONLY;
+
+    /*!
+     * @brief Atomic stats helpers — UC calls these from postTask /
+     * completeTaskFromApp / drainPendingTasks / postTaskMgmt /
+     * completeTaskMgmtFromApp to keep the live in-flight gauges
+     * (scsiPending, mgmtPending) in sync with the per-target maps.
+     * `delta` is signed — positive on emplace, negative on erase.
+     * Lock-free: just std::atomic fetch_add with memory_order_relaxed.
+     */
+    void
+    noteScsiPendingDelta(int32_t delta) LOCALONLY;
+
+    void
+    noteMgmtPendingDelta(int32_t delta) LOCALONLY;
+
+    /*!
+     * @brief Atomic ++ on scsiRejected — called from failParallelTask
+     * (free function) which can't access private ivars directly.
+     */
+    void
+    noteScsiRejected() LOCALONLY;
+
+    /*!
+     * @brief Drain the bridge → DEXT completion ring.
+     *
+     * Called from the UC's ExternalMethod handler for
+     * kHPiSCSIDextWakeCompletionDrainer (selector 13).  The handler
+     * dispatches this onto ivars->ringQueue (NOT the MIG thread).
+     *
+     * Sets completionHdr->drainerRunning = 1, dequeues
+     * HPiSCSIDextCompletionEntry from completionEntries[tail %
+     * entryCount] until head == tail OR kHPiSCSIDextDrainBatchSize
+     * entries drained.  For each entry: decode targetId from
+     * tag, look up target in VHBA's slot, retain target, call
+     * the target's UC's completeTaskFromApp, release target.
+     *
+     * On exit, clears drainerRunning, re-checks head/tail and
+     * producerEpoch to close the wake race; redispatches itself
+     * via ringQueue if work remains.  Fires
+     * AsyncCompletion(completionDrainedAction) when drained > 0
+     * so bridge-side producers parked on m_completionProducerCv
+     * can resume.
+     */
+    void
+    drainCompletionRing() LOCALONLY;
+
+    /*!
+     * @brief Submit an entry into the DEXT → bridge submission ring.
+     *
+     * Called from the UC's enqueueTask / enqueueTaskMgmt.  The
+     * entry is wire-flat HPiSCSIDextSubmissionEntry (entryType
+     * field discriminates SCSI vs mgmt).  Producer protocol:
+     *
+     *   1. Lock scsiCmdWaitLock.
+     *   2. Re-check head - tail < entryCount; if full, increment
+     *      waitersWaiting, IOLockSleep on (lock, &scsiCmdWaitChan)
+     *      until kHPiSCSIDextWakeSubmissionProducers wakes us.
+     *   3. Write entry into submissionEntries[head % entryCount].
+     *   4. Bump head atomically; bump producerEpoch.
+     *   5. Snapshot drainerRunning; unlock.
+     *   6. If drainerRunning was 0, fire
+     *      AsyncCompletion(submissionDrainedAction) to nudge the
+     *      bridge consumer.  Under sustained load drainerRunning
+     *      stays at 1 and this collapses to ~0 wake calls.
+     *
+     * Returns kIOReturnSuccess after the entry is in the ring AND
+     * the wake (if needed) has been fired.
+     */
+    kern_return_t
+    submitToRing(const struct HPiSCSIDextSubmissionEntry * entry) LOCALONLY;
+
+    /*!
+     * @brief Register the OSAction the DEXT fires after draining
+     * the completion ring (wakes bridge-side producer waiters).
+     * VHBA also retains the calling UC so AsyncCompletion can be
+     * routed through it (AsyncCompletion is an IOUserClient method;
+     * VHBA itself does not inherit from IOUserClient).
+     */
+    void
+    setCompletionDrainedAction(HPiSCSIDextUserClient * uc,
+                               OSAction * action) LOCALONLY;
+
+    /*!
+     * @brief Register the OSAction the DEXT fires after a
+     * submission-ring producer has enqueued an entry.  Same
+     * UC-routing rationale as setCompletionDrainedAction.
+     */
+    void
+    setSubmissionDrainedAction(HPiSCSIDextUserClient * uc,
+                               OSAction * action) LOCALONLY;
+
+    /*!
+     * @brief Register/fire the OSAction used to acknowledge that
+     * ParallelTaskCompletion has returned for a taskTag.  The bridge uses
+     * the ack to retire per-task bookkeeping; data mappings are normally
+     * unmapped before completion is posted.
+     */
+    void
+    setTaskCompletedAction(HPiSCSIDextUserClient * uc,
+                           OSAction * action) LOCALONLY;
+
+    void
+    notifyTaskCompleted(uint32_t taskTag) LOCALONLY;
+};
+
+#endif /* HPiSCSIDextVHBA_iig */

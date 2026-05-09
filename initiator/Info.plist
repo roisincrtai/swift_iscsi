@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>HPiSCSI Initiator</string>
+    <key>CFBundleExecutable</key>
+    <string>HPiSCSI-Initiator</string>
+    <key>CFBundleIconFile</key>
+    <string>hpiscsi_initiator.icns</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.hpiscsi.initiator</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>HPiSCSI Initiator</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.3.0</string>
+    <key>CFBundleVersion</key>
+    <string>0.3.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2024 HPiSCSI. All rights reserved.</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+
+    <!-- Bonjour / mDNS discovery of iSCSI targets.
+         NSBonjourServices is required on sandboxed macOS apps to browse
+         specific service types; without this key DNSServiceBrowse runs but
+         never reports results.  NSLocalNetworkUsageDescription is required
+         on macOS 15+ (Sequoia) to grant access to the Local Network. -->
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_iscsi._tcp</string>
+    </array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>HPiSCSI Initiator discovers iSCSI targets advertised on your local network via Bonjour so you can connect without typing IP addresses by hand.</string>
+</dict>
+</plist>

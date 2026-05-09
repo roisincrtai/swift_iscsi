@@ -1,0 +1,100 @@
+HPiSCSI — Proprietary License
+
+Copyright (c) 2024-2026 roisincrtai. All rights reserved.
+
+This software and associated documentation files (the "Software") are the
+exclusive property of the copyright holder. No part of this Software may be
+reproduced, distributed, transmitted, modified, adapted, translated, reverse
+engineered, decompiled, disassembled, or used to create derivative works,
+in whole or in part, without the prior written permission of the copyright
+holder.
+
+GRANT OF USE: The copyright holder grants you a limited, non-exclusive,
+non-transferable, revocable license to use this Software solely for personal,
+non-commercial, educational, or research purposes. This license does not
+include the right to sublicense or distribute the Software to third parties.
+
+COMMERCIAL USE PROHIBITED: You may NOT use this Software, in whole or in
+part, for any commercial purpose without obtaining a separate commercial
+license from the copyright holder. Commercial use includes, but is not
+limited to: selling, licensing, or distributing the Software or derivative
+works; incorporating the Software into commercial products or services;
+using the Software to provide paid services; or any other use intended to
+generate revenue or commercial advantage.
+
+RESTRICTIONS: You may not:
+  (a) Copy, modify, merge, publish, distribute, sublicense, or sell the
+      Software or any portion thereof;
+  (b) Use the Software for any commercial purpose;
+  (c) Remove, alter, or obscure any copyright, trademark, or other
+      proprietary notices contained in the Software;
+  (d) Transfer, assign, or delegate your rights under this license to any
+      third party;
+  (e) Use the Software to develop competing products or services.
+
+CONTRIBUTIONS: Any contributions submitted to this project (via pull
+requests, patches, or other means) are subject to this license. By
+submitting a contribution, you agree to assign all intellectual property
+rights in that contribution to the copyright holder.
+
+===========================================================================
+                          DISCLAIMER OF LIABILITY
+===========================================================================
+
+THIS SOFTWARE IS PROVIDED STRICTLY ON AN "AS IS" AND "AS AVAILABLE" BASIS,
+WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+NON-INFRINGEMENT, ACCURACY, OR COMPLETENESS.
+
+THE AUTHORS, CONTRIBUTORS, AND COPYRIGHT HOLDERS OF THIS SOFTWARE SHALL NOT
+BE HELD RESPONSIBLE OR LIABLE FOR ANY OUTCOMES, DAMAGES, LOSSES, DATA LOSS,
+SYSTEM FAILURES, HARDWARE DAMAGE, OR ANY OTHER CONSEQUENCES ARISING FROM
+THE USE, MISUSE, OR INABILITY TO USE THIS SOFTWARE.
+
+THIS SOFTWARE INTERACTS WITH LOW-LEVEL STORAGE SUBSYSTEMS, KERNEL EXTENSIONS,
+DRIVERKIT SYSTEM EXTENSIONS, AND BLOCK DEVICE DRIVERS. IMPROPER USE OR
+SOFTWARE DEFECTS MAY RESULT IN DATA LOSS, SYSTEM INSTABILITY, OR OTHER
+ADVERSE EFFECTS. BY USING THIS SOFTWARE, YOU ACKNOWLEDGE AND ACCEPT THESE
+RISKS.
+
+THE AUTHORS AND COPYRIGHT HOLDERS EXPRESSLY DISCLAIM ALL LIABILITY FOR:
+
+  - Any direct, indirect, incidental, special, consequential, or exemplary
+    damages arising from the use of this software;
+  - Loss of data, profits, business opportunities, or goodwill;
+  - System crashes, kernel panics, or hardware damage;
+  - Corruption or loss of data on connected storage devices;
+  - Any interruption of service or loss of access to storage resources;
+  - Any damages resulting from security vulnerabilities in this software;
+  - Any damages arising from third-party software, libraries, or frameworks
+    used in conjunction with this software.
+
+USE OF THIS SOFTWARE IS ENTIRELY AT YOUR OWN RISK. YOU ARE SOLELY RESPONSIBLE
+FOR DETERMINING THE APPROPRIATENESS OF USING THIS SOFTWARE AND ASSUME ALL
+RISKS ASSOCIATED WITH ITS USE, INCLUDING BUT NOT LIMITED TO THE RISKS OF
+PROGRAM ERRORS, DAMAGE TO OR LOSS OF DATA, PROGRAMS, OR EQUIPMENT, AND
+UNAVAILABILITY OR INTERRUPTION OF OPERATIONS.
+
+NO TECHNICAL SUPPORT OR WARRANTY OF ANY KIND IS PROVIDED. THE AUTHORS ARE
+UNDER NO OBLIGATION TO PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS,
+OR MODIFICATIONS.
+
+===========================================================================
+                            TERMINATION
+===========================================================================
+
+This license is effective until terminated. Your rights under this license
+will terminate automatically without notice if you fail to comply with any
+of its terms. Upon termination, you must destroy all copies of the Software
+in your possession or control.
+
+===========================================================================
+                          GOVERNING LAW
+===========================================================================
+
+This license shall be governed by and construed in accordance with the laws
+of the jurisdiction in which the copyright holder resides, without regard
+to its conflict of law provisions.
+
+BY USING THIS SOFTWARE, YOU ACKNOWLEDGE THAT YOU HAVE READ THIS LICENSE,
+UNDERSTAND IT, AND AGREE TO BE BOUND BY ITS TERMS AND CONDITIONS.

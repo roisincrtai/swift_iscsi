@@ -1,0 +1,46 @@
+
+
+$sudo iscsiadm -m discovery -t sendtargets -p 192.0.2.10
+192.0.2.10:3260,1 iqn.2026-2026-04.local.example:target
+
+$sudo iscsiadm -m node 
+192.0.2.10:3260,1 iqn.2026-2026-04.local.example:target
+
+$sudo iscsiadm -m node -T iqn.2026-2026-04.local.example:target -p 192.0.2.10 --login
+Logging in to [iface: default, target: iqn.2026-2026-04.local.example:target, portal: 192.0.2.10,3260]
+Login to [iface: default, target: iqn.2026-2026-04.local.example:target, portal: 192.0.2.10,3260] successful.
+
+$lsblk
+lsblk
+NAME                      MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS
+loop0                       7:0    0     4K  1 loop /snap/bare/5
+loop1                       7:1    0    69M  1 loop /snap/core22/2412
+loop2                       7:2    0  68.5M  1 loop /snap/core22/867
+loop3                       7:3    0 226.7M  1 loop /snap/firefox/3259
+loop4                       7:4    0 475.1M  1 loop /snap/gnome-42-2204/143
+loop5                       7:5    0  91.7M  1 loop /snap/gtk-common-themes/1535
+loop6                       7:6    0  35.5M  1 loop /snap/snapd/20298
+loop7                       7:7    0  41.8M  1 loop /snap/snapd/26383
+sda                         8:0    0     4G  0 disk 
+sr0                        11:0    1  1024M  0 rom  
+vda                       252:0    0    64G  0 disk 
+├─vda1                    252:1    0     1G  0 part /boot/efi
+├─vda2                    252:2    0     2G  0 part /boot
+└─vda3                    252:3    0  60.9G  0 part 
+  └─ubuntu--vg-ubuntu--lv 253:0    0  30.5G  0 lvm  /var/snap/firefox/common/host-hunspell
+
+
+$lsscsi
+[0:0:0:0]    cd/dvd  QEMU     QEMU CD-ROM      2.5+  /dev/sr0
+[1:0:0:0]    disk    ISCSI    RamDisk          1.0   /dev/sda
+
+
+$sudo iscsiadm -m node -T iqn.2026-2026-04.local.example:target -p 192.0.2.10 --logout
+Logging out of session [sid: 16, target: iqn.2026-2026-04.local.example:target, portal: 192.0.2.10,3260]
+Logout of [sid: 16, target: iqn.2026-2026-04.local.example:target, portal: 192.0.2.10,3260] successful.
+
+$sudo iscsiadm -m node -o delete 
+
+$sudo iscsiadm -m node 
+iscsiadm: No records found
+

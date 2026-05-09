@@ -1,0 +1,92 @@
+#pragma once
+
+#include "iscsi_connection.h"
+#include "iscsi_session.h"
+
+#include <atomic>
+#include <cstddef>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+class SessionContext {
+public:
+    using LoginSucceededCallback = std::function<void()>;
+    using LoginFailedCallback = std::function<void(const std::string&)>;
+    using LogoutCompletedCallback = std::function<void()>;
+    using StateChangedCallback = std::function<void(SessionState)>;
+    using ErrorCallback = std::function<void(const std::string&)>;
+
+    SessionContext();
+    ~SessionContext();
+
+    void start();
+    void activate();
+    void stop();
+    void reconnect();
+
+    IscsiSession* session() const;
+
+    bool isLoggedIn() const;
+    bool isConnectionActive() const;
+
+#ifdef __APPLE__
+    // DEXT bridge wiring (mirrors Qt SessionContext ownership model)
+    void setDextBridge(class DextBridge* bridge);
+    class DextBridge* dextBridge() const;
+    void removeDextBridge();
+#endif
+
+    void setLoginSucceededCallback(LoginSucceededCallback callback);
+    void setLoginFailedCallback(LoginFailedCallback callback);
+    void setLogoutCompletedCallback(LogoutCompletedCallback callback);
+    void setStateChangedCallback(StateChangedCallback callback);
+    void setErrorCallback(ErrorCallback callback);
+
+private:
+    mutable std::mutex m_mutex;
+
+    std::unique_ptr<IscsiSession> m_session;
+    std::unique_ptr<IscsiConnection> m_ioWorker;
+
+    std::thread m_cmdThread;
+    std::thread m_ioThread;
+
+    std::deque<std::function<void()>> m_cmdHighQueue;
+    std::deque<std::function<void()>> m_cmdLowQueue;
+    std::mutex m_cmdMutex;
+    std::condition_variable m_cmdCv;
+
+    std::atomic<bool> m_cmdRunning;
+    std::atomic<bool> m_ioRunning;
+    std::atomic<bool> m_connectionActive;
+    std::atomic<bool> m_stopped;
+
+    LoginSucceededCallback m_loginSucceededCallback;
+    LoginFailedCallback m_loginFailedCallback;
+    LogoutCompletedCallback m_logoutCompletedCallback;
+    StateChangedCallback m_stateChangedCallback;
+    ErrorCallback m_errorCallback;
+
+    void createCmdThread();
+    void createIoThread();
+    void destroyIoThread();
+    void wireSignals();
+
+    bool postToCmd(std::function<void()> fn);
+    bool postTaskToCmd(std::function<void()> fn);
+    void commandLoop();
+    void ioLoop();
+
+#ifdef __APPLE__
+    void onDextTaskRequested(const struct DextTaskRequest& request);
+    class DextBridge* m_dextBridge = nullptr;
+    std::mutex m_dextTaskMutex;
+    std::condition_variable m_dextTaskCv;
+    size_t m_inflightDextTasks = 0;
+    std::atomic<bool> m_dextRemoving{false};
+#endif
+};

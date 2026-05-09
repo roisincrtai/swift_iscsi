@@ -1,0 +1,2693 @@
+/*
+ * HPiSCSIDextVHBA.cpp
+ *
+ * DriverKit SCSI HBA — thin relay between the macOS SCSI framework and
+ * the Qt initiator app's iSCSI session layer.
+ *
+ * 2026-04-26 structural refactor (option B):
+ *
+ *   IVars are now organised around the same three rules that govern
+ *   HPiSCSIDextTarget / HPiSCSIDextUserClient:
+ *
+ *     1. ATOMIC STATE — a single std::atomic<uint32_t> controllerState
+ *        with values {Stopped, Started, Draining}.  Replaces the old
+ *        controllerStarted / currentPowerState bools.
+ *
+ *     2. ATOMIC REFCOUNT — std::atomic<uint32_t> refCnt for the VHBA
+ *        object itself.  Currently incremented by attachUserClient
+ *        and decremented by detachUserClient; the framework owns the
+ *        object so the refcount is informational rather than
+ *        controlling release.
+ *
+ *     3. LOCK GUARDS MUTATIONS — `IOLock *hbaLock` (allocated once at
+ *        init, freed once at free) guards mutations of the
+ *        targets[] slot array.  No spinlock; IOLock is DriverKit's
+ *        sleeping-mutex primitive.  Every IOLockLock has its matching
+ *        IOLockUnlock in the SAME function via ScopedIOLock RAII.
+ *
+ *   Targets are now stored as pointers to HPiSCSIDextTarget structs
+ *   (declared in HPiSCSIDextInternal.h) — the per-target pending
+ *   queues, per-target state machine, and per-target lock all live on
+ *   the target struct.  The UC owns its target (1:1); the VHBA's
+ *   targets[targetId] slot is a borrowed pointer cleared before the
+ *   UC dies.
+ *
+ *   The old clients[64] / targetToClient[64] / nextClientId arrays
+ *   are gone — each UC owns exactly one target via its `ownedTarget`
+ *   ivar, and target lookup goes through targets[]->uc rather than
+ *   targetToClient[].  attachUserClient/detachUserClient become
+ *   bookkeeping for refCnt only.
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include <os/log.h>
+
+#include <atomic>
+
+#include <DriverKit/IOLib.h>
+#include <DriverKit/IOBufferMemoryDescriptor.h>
+#include <DriverKit/IODispatchQueue.h>
+#include <DriverKit/IOMemoryMap.h>
+#include <DriverKit/IOUserClient.h>
+#include <DriverKit/OSDictionary.h>
+#include <DriverKit/OSNumber.h>
+#include <DriverKit/OSString.h>
+
+#include "HPiSCSIDextVHBA.h"
+#include "HPiSCSIDextUserClient.h"
+#include "HPiSCSIDextSharedTypes.h"
+#include "HPiSCSIDextInternal.h"
+
+#define LOG_PREFIX "HPiSCSIDextVHBA: "
+
+/*
+ * SCSI opcode-to-name mapping for debug logging.  Inlined here because
+ * the DriverKit SDK cannot include shared userspace headers.  The
+ * verbose decode log block that was the sole call site is currently
+ * #if 0'd; the function is kept compiled so the dead block can be
+ * re-enabled without re-typing.
+ */
+__attribute__((unused))
+static const char* scsiDextOpcodeName(uint8_t opcode)
+{
+    switch (opcode) {
+    case 0x00: return "TEST_UNIT_READY";
+    case 0x03: return "REQUEST_SENSE";
+    case 0x04: return "FORMAT_UNIT";
+    case 0x08: return "READ(6)";
+    case 0x0A: return "WRITE(6)";
+    case 0x12: return "INQUIRY";
+    case 0x15: return "MODE_SELECT(6)";
+    case 0x1A: return "MODE_SENSE(6)";
+    case 0x1B: return "START_STOP_UNIT";
+    case 0x1E: return "PREVENT_ALLOW_MEDIUM_REMOVAL";
+    case 0x25: return "READ_CAPACITY(10)";
+    case 0x28: return "READ(10)";
+    case 0x2A: return "WRITE(10)";
+    case 0x2F: return "VERIFY(10)";
+    case 0x35: return "SYNCHRONIZE_CACHE(10)";
+    case 0x43: return "READ_TOC";
+    case 0x46: return "GET_CONFIGURATION";
+    case 0x4A: return "GET_EVENT_STATUS_NOTIFICATION";
+    case 0x5A: return "MODE_SENSE(10)";
+    case 0x88: return "READ(16)";
+    case 0x8A: return "WRITE(16)";
+    case 0x9E: return "SERVICE_ACTION_IN(16)/READ_CAPACITY(16)";
+    case 0xA0: return "REPORT_LUNS";
+    case 0xA3: return "MAINTENANCE_IN";
+    default:   return "UNKNOWN";
+    }
+}
+
+static void
+fireBridgeAsyncCompletion(IODispatchQueue *queue,
+                          HPiSCSIDextUserClient *fireUC,
+                          OSAction *action,
+                          IOReturn result,
+                          uint64_t scalar,
+                          uint32_t scalarCount)
+{
+    if (!fireUC || !action) {
+        if (action) action->release();
+        if (fireUC) fireUC->release();
+        return;
+    }
+
+    if (queue) {
+        queue->DispatchAsync(^{
+            uint64_t scalars[1] = { scalar };
+            fireUC->AsyncCompletion(action, result, scalars, scalarCount);
+            action->release();
+            fireUC->release();
+        });
+        return;
+    }
+
+    uint64_t scalars[1] = { scalar };
+    fireUC->AsyncCompletion(action, result, scalars, scalarCount);
+    action->release();
+    fireUC->release();
+}
+
+/*
+ * IOKit / IOStorage property keys not exposed by the DriverKit SDK.
+ */
+#ifndef kIOPropertyVendorNameKey
+#define kIOPropertyVendorNameKey                "Vendor Name"
+#endif
+#ifndef kIOPropertyProductNameKey
+#define kIOPropertyProductNameKey               "Product Name"
+#endif
+#ifndef kIOPropertyProductRevisionLevelKey
+#define kIOPropertyProductRevisionLevelKey      "Product Revision Level"
+#endif
+#ifndef kIOPropertyPortDescriptionKey
+#define kIOPropertyPortDescriptionKey           "Port Description"
+#endif
+#ifndef kIOMaximumByteCountReadKey
+#define kIOMaximumByteCountReadKey              "IOMaximumByteCountRead"
+#endif
+#ifndef kIOMaximumByteCountWriteKey
+#define kIOMaximumByteCountWriteKey             "IOMaximumByteCountWrite"
+#endif
+#ifndef kIOMaximumSegmentCountReadKey
+#define kIOMaximumSegmentCountReadKey           "IOMaximumSegmentCountRead"
+#endif
+#ifndef kIOMaximumSegmentCountWriteKey
+#define kIOMaximumSegmentCountWriteKey          "IOMaximumSegmentCountWrite"
+#endif
+#ifndef kIOMaximumSegmentByteCountReadKey
+#define kIOMaximumSegmentByteCountReadKey       "IOMaximumSegmentByteCountRead"
+#endif
+#ifndef kIOMaximumSegmentByteCountWriteKey
+#define kIOMaximumSegmentByteCountWriteKey      "IOMaximumSegmentByteCountWrite"
+#endif
+#ifndef kIOMinimumSegmentAlignmentByteCountKey
+#define kIOMinimumSegmentAlignmentByteCountKey  "IOMinimumSegmentAlignmentByteCount"
+#endif
+#ifndef kIOMaximumSegmentAddressableBitCountKey
+#define kIOMaximumSegmentAddressableBitCountKey "IOMaximumSegmentAddressableBitCount"
+#endif
+#ifndef kIOPropertyProtocolCharacteristicsKey
+#define kIOPropertyProtocolCharacteristicsKey    "Protocol Characteristics"
+#endif
+#ifndef kIOPropertyPhysicalInterconnectTypeKey
+#define kIOPropertyPhysicalInterconnectTypeKey   "Physical Interconnect Type"
+#endif
+#ifndef kIOPropertyPhysicalInterconnectLocationKey
+#define kIOPropertyPhysicalInterconnectLocationKey "Physical Interconnect Location"
+#endif
+
+/* ------------------------------------------------------------------ */
+/*  IVars                                                              */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 2026-05-09 single-work-queue refactor — see HPiSCSIDextInternal.h
+ * "No locks — single-work-queue serialisation" for the architecture.
+ *
+ * Field classes:
+ *
+ *   1. Queues (set-once at lifecycle, released in free()):
+ *        workQueue       — the canonical serialiser.  Set in Start()
+ *                          to GetWorkQueue() (the IOService default
+ *                          queue).  ALL state-mutating work runs on
+ *                          this queue.  No retain — borrowed from
+ *                          the IOService.
+ *        auxiliaryQueue  — framework-required AuxiliaryQueue (forced
+ *                          by QUEUENAME(AuxiliaryQueue) annotations
+ *                          in IOUserSCSIParallelInterfaceController.iig).
+ *                          The framework dispatches UserCreateTargetForID
+ *                          to this; our handler immediately
+ *                          DispatchSyncs onto workQueue.
+ *        interruptQueue  — dedicated serial queue for
+ *                          ParallelTaskCompletion + IOMD release ONLY.
+ *                          Required because the framework's
+ *                          CompleteParallelTask synchronously upcalls
+ *                          into the upper SCSI layer which can re-issue
+ *                          UserProcessParallelTask onto workQueue —
+ *                          if we ran ParallelTaskCompletion on workQueue
+ *                          we'd deadlock the head-of-line.
+ *
+ *   2. Lifecycle (atomic):
+ *        controllerState, refCnt, nextUniqueTaskID
+ *
+ *   3. Serial state — no lock; protected by workQueue serialisation:
+ *        targets[], primaryUC, drained-action OSActions, ring fields
+ *
+ * Pre-refactor fields removed:
+ *   - hbaLock, scsiCmdWaitLock        → no locks; workQueue serialises
+ *   - ringQueue                        → drainCompletionRing runs on workQueue
+ *   - notificationQueue                → AsyncCompletion fires inline /
+ *                                        DispatchAsync onto workQueue
+ */
+struct HPiSCSIDextVHBA_IVars {
+    /* The canonical serialiser.  Obtained in Start() via
+     * CopyDispatchQueue(kIOServiceDefaultQueueName, &workQueue) —
+     * RETAINED pointer per DriverKit/IOService.iig:189; released
+     * in free() via OSSafeReleaseNULL. */
+    IODispatchQueue            *workQueue = nullptr;
+    /* Framework-required AuxiliaryQueue (set via SetDispatchQueue).
+     * Allocated in UserInitializeController, released in free(). */
+    IODispatchQueue            *auxiliaryQueue = nullptr;
+    /* Dedicated serial queue for ParallelTaskCompletion synchronous-upcall
+     * guard; allocated in UserInitializeController, released in free(). */
+    IODispatchQueue            *interruptQueue = nullptr;
+
+    /* ----- Lifecycle (all atomic) ----- */
+    std::atomic<uint32_t>       controllerState{HPiSCSIDextVHBAState_Stopped};
+    std::atomic<uint32_t>       refCnt{0};
+    std::atomic<uint32_t>       nextUniqueTaskID{1};
+
+    /*
+     * Per-target slot.  Pointer is non-null iff the slot is occupied
+     * by a target whose lifetime is bounded by its owning UC.
+     *
+     * No lock — all slot mutations (userCreateTarget, userRemoveTarget,
+     * detachOrphanedTarget) and reads (UserProcessParallelTask) run on
+     * workQueue, which is serial.  targetTryRetain (CAS on
+     * target->state==Started + target->refCnt++) is still used at I/O
+     * paths to extend the target's lifetime past whatever block reads
+     * the slot, but it does not need a lock either.
+     */
+    HPiSCSIDextTarget          *targets[kHPiSCSIDextMaxTargets] = {};
+
+    /* ------------------------------------------------------------------ */
+    /*  Submission / completion rings (2026-04-26 ringbuf architecture)   */
+    /* ------------------------------------------------------------------ */
+    /*
+     * Two GLOBAL rings, one per direction.  Allocated in
+     * UserInitializeController_Impl and freed in free().  Carry
+     * METADATA descriptors only — never I/O payload.
+     *
+     * Submission ring (DEXT → bridge):
+     *   submissionRingBuf  : IOBufferMemoryDescriptor backing memory
+     *   submissionRingMap  : DEXT-side IOMemoryMap; the bridge maps
+     *                        the same IOMD via
+     *                        IOConnectMapMemory64(memoryType =
+     *                        kHPiSCSIDextMemSubmissionRing).
+     *   submissionHdr      : header pointer = submissionRingMap->
+     *                        GetAddress() + offset 0
+     *   submissionEntries  : entry array pointer = submissionRingMap
+     *                        ->GetAddress() + sizeof(header) (rounded)
+     *
+     * Completion ring (bridge → DEXT): symmetric.
+     *
+     * Backpressure (post single-work-queue refactor):
+     *   The drainCompletionRing handler now runs on workQueue
+     *   (the IOService default queue).  No dedicated ringQueue.
+     *   submitToRing's IOSleep-poll backpressure runs on workQueue
+     *   too; producers and consumers serialise naturally.
+     *
+     * Async-callback OSAction handles for backpressure wakes
+     * (registered by the bridge via the two register selectors):
+     *   submissionDrainedAction : DEXT fires after dequeueing from
+     *                             the submission ring to tell the
+     *                             bridge "you may resume; we have
+     *                             slots free now".  The submission
+     *                             producer is the DEXT itself, so
+     *                             the bridge would only ever wait
+     *                             on this if it implemented its own
+     *                             submission flow into the DEXT —
+     *                             retained for ABI symmetry but
+     *                             unused in the current direction.
+     *   completionDrainedAction : DEXT fires after dequeueing from
+     *                             the completion ring to wake bridge
+     *                             producer(s) parked on full queue.
+     */
+    IOBufferMemoryDescriptor   *submissionRingBuf      = nullptr;
+    IOMemoryMap                *submissionRingMap      = nullptr;
+    HPiSCSIDextRingHeader      *submissionHdr          = nullptr;
+    HPiSCSIDextSubmissionEntry *submissionEntries      = nullptr;
+
+    IOBufferMemoryDescriptor   *completionRingBuf      = nullptr;
+    IOMemoryMap                *completionRingMap      = nullptr;
+    HPiSCSIDextRingHeader      *completionHdr          = nullptr;
+    HPiSCSIDextCompletionEntry *completionEntries      = nullptr;
+
+    /* No ringQueue, no scsiCmdWaitLock — see "No locks — single-work-
+     * queue serialisation" in HPiSCSIDextInternal.h.  drainCompletionRing
+     * runs on workQueue; submitToRing's bounded IOSleep-poll loop runs
+     * on workQueue (a sleeping producer doesn't deadlock the consumer
+     * because the consumer is the bridge, not the DEXT). */
+    uint32_t                    scsiCmdWaitChan        = 0;
+
+    OSAction                   *submissionDrainedAction = nullptr;
+    OSAction                   *completionDrainedAction = nullptr;
+    OSAction                   *taskCompletedAction     = nullptr;
+
+    /*
+     * The UC that registered the drained-actions above.  Stored
+     * with retain so VHBA can route AsyncCompletion calls through
+     * it (AsyncCompletion is an IOUserClient method; VHBA, an
+     * IOUserSCSIParallelInterfaceController, doesn't have it).
+     * Mutated by setCompletionDrainedAction / setSubmissionDrainedAction
+     * on workQueue; replaced if a later registration arrives.
+     * Released in free().
+     */
+    HPiSCSIDextUserClient      *primaryUC = nullptr;
+
+    /* ------------------------------------------------------------------ */
+    /*  VHBA Stats (atomic, lock-free) — diagnostic counters               */
+    /* ------------------------------------------------------------------ */
+    /*
+     * Single global stats block held in VHBA ivars.  Every counter is
+     * std::atomic so update sites do not contend a lock with the I/O
+     * hot path.  The User Client exposes a snapshot via the
+     * kHPiSCSIDextGetVhbaStats selector (see HPiSCSIDextUserClient.cpp);
+     * the bridge polls it from the Settings UI driver section.
+     *
+     * Counter semantics (all monotonic except *Pending which are live
+     * gauges):
+     *
+     *   scsiFromFramework : UserProcessParallelTask_Impl entry count.
+     *                       Incremented BEFORE any reject decision, so
+     *                       this is the raw rate of SCSI tasks the
+     *                       framework is feeding the dext.
+     *   scsiCompleted     : completeParallelTask call count (successful
+     *                       ParallelTaskCompletion delivery).
+     *   scsiRejected      : failParallelTask call count — every reject
+     *                       site (target unavailable, UserGetDataBuffer
+     *                       failed, GetLength==0, enqueueTask failed,
+     *                       not-ready, etc.).
+     *   scsiPending       : LIVE gauge of pendingScsiCmds aggregate
+     *                       across all targets.  ++ on postTask emplace
+     *                       success, -- on completeTaskFromApp /
+     *                       drainPendingTasks erase.
+     *   scsiDropped       : drainCompletionRing entries dropped because
+     *                       the target/UC was already torn down.
+     *   mgmtFromFramework : UserAbortTaskRequest etc. entry count.
+     *   mgmtCompleted     : mgmt completion count.
+     *   mgmtPending       : LIVE gauge of pendingMgmtCmds aggregate.
+     *   targetCount       : LIVE gauge of active targets across the
+     *                       targets[] slot array.
+     *   submissionRingCap : set-once capacity of submission ring.
+     *   completionRingCap : set-once capacity of completion ring.
+     */
+    struct VhbaStats {
+        std::atomic<uint64_t> scsiFromFramework{0};
+        std::atomic<uint64_t> scsiCompleted{0};
+        std::atomic<uint64_t> scsiRejected{0};
+        std::atomic<uint64_t> scsiDropped{0};
+        std::atomic<uint64_t> mgmtFromFramework{0};
+        std::atomic<uint64_t> mgmtCompleted{0};
+        std::atomic<uint32_t> scsiPending{0};
+        std::atomic<uint32_t> mgmtPending{0};
+        std::atomic<uint32_t> targetCount{0};
+        std::atomic<uint32_t> submissionRingCap{0};
+        std::atomic<uint32_t> completionRingCap{0};
+    };
+    VhbaStats stats;
+};
+
+/* ------------------------------------------------------------------ */
+/*  Singleton — used by UserClient to reach the HBA instance           */
+/* ------------------------------------------------------------------ */
+
+static HPiSCSIDextVHBA *g_sharedHBA = nullptr;
+
+HPiSCSIDextVHBA *
+HPiSCSIDextVHBA::sharedInstance()
+{
+    return g_sharedHBA;
+}
+
+/* ------------------------------------------------------------------ */
+/*  IOService lifecycle                                                */
+/* ------------------------------------------------------------------ */
+
+bool
+HPiSCSIDextVHBA::init()
+{
+    if (!super::init()) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "init — super::init() FAILED");
+        return false;
+    }
+
+    ivars = IONewZero(HPiSCSIDextVHBA_IVars, 1);
+    if (!ivars) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "init — IONewZero FAILED (out of memory)");
+        return false;
+    }
+    /* Run the C++ default constructor on the zero-initialised memory so
+     * std::atomic<uint32_t> members and the targets[] array get their
+     * proper initial state. */
+    new (ivars) HPiSCSIDextVHBA_IVars();
+
+    /* No locks to allocate — see HPiSCSIDextInternal.h "No locks —
+     * single-work-queue serialisation".  workQueue is set in Start()
+     * (it's GetWorkQueue() which only becomes valid after super::Start). */
+    return true;
+}
+
+void
+HPiSCSIDextVHBA::free()
+{
+    if (ivars) {
+        /* Diagnostic: count slots still occupied at free time. */
+        uint32_t activeTargets = 0;
+        for (uint32_t i = 0; i < kHPiSCSIDextMaxTargets; i++) {
+            if (ivars->targets[i] != nullptr) activeTargets++;
+        }
+        if (activeTargets > 0) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "free — WARNING: %u targets "
+                   "still occupy slots (UCs leaked their owned target)",
+                   activeTargets);
+        }
+
+        /*
+         * Ring teardown ORDER (architect-review fix K, HIGH other):
+         *
+         *   1. Release drained-action OSActions + primaryUC.  Any
+         *      notification already queued owns its own retained action
+         *      and UC snapshot.
+         *   2. Release the DEXT-side IOMemoryMap for each ring.  The
+         *      map holds a retain on the IOBufferMemoryDescriptor; it
+         *      releases that retain on its own release.
+         *   3. Release the IOBufferMemoryDescriptor itself.  By this
+         *      point the only remaining retains on the IOMD are those
+         *      held by bridge-side IOConnectMapMemory64 mappings —
+         *      the kernel keeps the underlying memory alive for the
+         *      bridge until it calls IOConnectUnmapMemory64 (typically
+         *      on its own disconnect path).
+         *   4. Release the ring/notification dispatch queues.  After
+         *      this, no new drainCompletionRing or bridge notification
+         *      work can run.
+         *
+         * The order matters: releasing the map BEFORE the IOMD
+         * ensures the DEXT-side mapping is gone before the IOMD's
+         * underlying physical pages can be reclaimed.  Releasing
+         * actions/UCs first drops the registered references while any
+         * already-queued notification remains independently retained.
+         */
+        if (ivars->submissionDrainedAction) {
+            OSSafeReleaseNULL(ivars->submissionDrainedAction);
+        }
+        if (ivars->completionDrainedAction) {
+            OSSafeReleaseNULL(ivars->completionDrainedAction);
+        }
+        if (ivars->taskCompletedAction) {
+            OSSafeReleaseNULL(ivars->taskCompletedAction);
+        }
+        if (ivars->primaryUC) {
+            OSSafeReleaseNULL(ivars->primaryUC);
+        }
+        if (ivars->submissionRingMap) {
+            OSSafeReleaseNULL(ivars->submissionRingMap);
+            ivars->submissionHdr     = nullptr;
+            ivars->submissionEntries = nullptr;
+        }
+        if (ivars->submissionRingBuf) {
+            OSSafeReleaseNULL(ivars->submissionRingBuf);
+        }
+        if (ivars->completionRingMap) {
+            OSSafeReleaseNULL(ivars->completionRingMap);
+            ivars->completionHdr     = nullptr;
+            ivars->completionEntries = nullptr;
+        }
+        if (ivars->completionRingBuf) {
+            OSSafeReleaseNULL(ivars->completionRingBuf);
+        }
+        /* No ringQueue, notificationQueue, hbaLock, scsiCmdWaitLock —
+         * the single-work-queue refactor removed all of these.  See
+         * HPiSCSIDextInternal.h "No locks — single-work-queue
+         * serialisation". */
+
+        if (ivars->interruptQueue) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "free — releasing interrupt queue");
+            OSSafeReleaseNULL(ivars->interruptQueue);
+        }
+        if (ivars->auxiliaryQueue) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "free — releasing auxiliary queue");
+            OSSafeReleaseNULL(ivars->auxiliaryQueue);
+        }
+
+        /* workQueue was obtained via CopyDispatchQueue (returns a
+         * retained pointer per DriverKit/IOService.iig:189) — release
+         * the matching +1 retain. */
+        if (ivars->workQueue) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "free — releasing workQueue");
+            OSSafeReleaseNULL(ivars->workQueue);
+        }
+
+        ivars->~HPiSCSIDextVHBA_IVars();
+        IOSafeDeleteNULL(ivars, HPiSCSIDextVHBA_IVars, 1);
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "free — IVars deallocated");
+    }
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "free — calling super::free()");
+    super::free();
+}
+
+kern_return_t
+HPiSCSIDextVHBA::Start_Impl(IOService * provider)
+{
+    kern_return_t ret = Start(provider, SUPERDISPATCH);
+    if (ret != kIOReturnSuccess) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "Start_Impl — super::Start FAILED: 0x%x", ret);
+        Stop(provider, SUPERDISPATCH);
+        return ret;
+    }
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "Start_Impl — super::Start succeeded");
+
+    /*
+     * Capture the IOService default queue as our canonical work queue.
+     *
+     * Apple's SimpleAudioDriver sample uses GetWorkQueue() (defined
+     * by AudioDriverKit's IOUserAudioDriver), but generic DriverKit
+     * does NOT expose that helper.  The DriverKit-public API is
+     * IOService::CopyDispatchQueue(kIOServiceDefaultQueueName, &queue)
+     * — see DriverKit/IOService.iig:192-195.  CopyDispatchQueue
+     * returns a RETAINED pointer that the caller must release in
+     * free().
+     *
+     * Only valid AFTER super::Start succeeds — the default queue is
+     * created by IOService::init() per
+     * DriverKit/IOService.iig:197-205.
+     *
+     * From this point on EVERY state-mutating method on the DEXT runs
+     * on this queue.  Methods invoked on a different queue (e.g., UC's
+     * ExternalMethod / CopyClientMemoryForType on the UC's default
+     * queue) MUST DispatchSync onto workQueue at the entry point.
+     * See HPiSCSIDextInternal.h "No locks — single-work-queue
+     * serialisation" for the architecture.
+     */
+    if (ivars) {
+        ret = CopyDispatchQueue(kIOServiceDefaultQueueName, &ivars->workQueue);
+        if (ret != kIOReturnSuccess || !ivars->workQueue) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "Start_Impl — "
+                   "CopyDispatchQueue(Default) FAILED: 0x%x", ret);
+            Stop(provider, SUPERDISPATCH);
+            return ret == kIOReturnSuccess ? kIOReturnInvalid : ret;
+        }
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "Start_Impl — "
+               "workQueue captured via CopyDispatchQueue(Default) (%p)",
+               ivars->workQueue);
+    }
+
+    /* Singleton — must be set before RegisterService so an arriving UC
+     * can resolve the parent HBA pointer immediately. */
+    g_sharedHBA = this;
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "Start_Impl — singleton published");
+
+    ret = RegisterService();
+    if (ret != kIOReturnSuccess) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "Start_Impl — RegisterService FAILED: 0x%x", ret);
+        Stop(provider, SUPERDISPATCH);
+        return ret;
+    }
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "Start_Impl — RegisterService succeeded");
+
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::Stop_Impl(IOService * provider)
+{
+    if (g_sharedHBA == this) {
+        g_sharedHBA = nullptr;
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "Stop_Impl — singleton cleared");
+    }
+
+    if (ivars) {
+        /*
+         * Architecture-review fix #8: drain in-flight I/O before
+         * returning to the framework.  Stop_Impl is the framework's
+         * "controller is going away" signal.  By the time we return,
+         * the framework expects no more upcalls (ParallelTaskCompletion
+         * etc.) from this DEXT; any cmd still in a target's pending
+         * map at this moment must be completed (with DeliveryFailure).
+         *
+         * Order:
+         *   1. controllerState→Draining — UserProcessParallelTask now
+         *      rejects new submissions (it gates on Started).
+         *   2. For each occupied slot: drain that target's UC via the
+         *      same path userRemoveTarget uses (CAS-claim teardown,
+         *      drain, quiesce, slot clear, delete).
+         *   3. controllerState→Stopped.
+         */
+        ivars->controllerState.store(HPiSCSIDextVHBAState_Draining,
+                                      std::memory_order_release);
+
+        for (uint32_t i = 0; i < kHPiSCSIDextMaxTargets; i++) {
+            /* No lock — Stop_Impl runs on workQueue and so do all other
+             * methods that mutate targets[].  Serial queue == no race. */
+            HPiSCSIDextTarget *t = ivars->targets[i];
+            HPiSCSIDextUserClient *uc = t ? t->uc : nullptr;
+            if (!t || !uc) continue;
+
+            /* Try to claim teardown via state CAS.  If somebody else
+             * (UC::free, racing userRemoveTarget) already claimed it,
+             * skip — they'll finish the work. */
+            uint32_t expected = HPiSCSIDextTargetState_Started;
+            const bool claimed = t->state.compare_exchange_strong(
+                expected,
+                HPiSCSIDextTargetState_Draining,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire);
+            if (!claimed) {
+                os_log(OS_LOG_DEFAULT, LOG_PREFIX "Stop_Impl — target %u teardown "
+                       "already claimed (state=%u); skipping", i, expected);
+                continue;
+            }
+
+            uc->drainPendingTasks();
+
+            while (t->refCnt.load(std::memory_order_acquire) > 0) {
+                IOSleep(1);
+            }
+
+            if (ivars->targets[i] == t) {
+                ivars->targets[i] = nullptr;
+            }
+            uc->setOwnedTarget(nullptr);
+            t->state.store(HPiSCSIDextTargetState_Stopped,
+                            std::memory_order_release);
+            delete t;
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "Stop_Impl — drained + destroyed target %u", i);
+        }
+
+        ivars->controllerState.store(HPiSCSIDextVHBAState_Stopped,
+                                      std::memory_order_release);
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "Stop_Impl — drain complete, state→Stopped");
+    }
+
+    return Stop(provider, SUPERDISPATCH);
+}
+
+/* ------------------------------------------------------------------ */
+/*  NewUserClient                                                      */
+/* ------------------------------------------------------------------ */
+
+kern_return_t
+HPiSCSIDextVHBA::NewUserClient_Impl(uint32_t type, IOUserClient ** userClient)
+{
+    kern_return_t ret = kIOReturnSuccess;
+    IOService *client = nullptr;
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "NewUserClient — type=%u", type);
+
+    ret = Create(this, "UserClientProperties", &client);
+    if (ret != kIOReturnSuccess) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "NewUserClient — Create failed: 0x%08x", ret);
+        return ret;
+    }
+
+    *userClient = OSDynamicCast(IOUserClient, client);
+    if (*userClient == nullptr) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "NewUserClient — OSDynamicCast failed");
+        client->release();
+        return kIOReturnError;
+    }
+
+    return kIOReturnSuccess;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Controller lifecycle                                               */
+/* ------------------------------------------------------------------ */
+
+kern_return_t
+HPiSCSIDextVHBA::UserInitializeController_Impl()
+{
+    if (!ivars) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — FAILED: ivars is NULL");
+        return kIOReturnNoMemory;
+    }
+
+    kern_return_t ret;
+
+    ret = IODispatchQueue::Create("com.hpiscsi.dext.vhba.auxiliary",
+                                  0, 0, &ivars->auxiliaryQueue);
+    if (ret != kIOReturnSuccess) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
+               "auxiliary queue creation FAILED: 0x%x", ret);
+        return ret;
+    }
+
+    ret = SetDispatchQueue("AuxiliaryQueue", ivars->auxiliaryQueue);
+    if (ret != kIOReturnSuccess) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
+               "SetDispatchQueue(AuxiliaryQueue) FAILED: 0x%x", ret);
+        return ret;
+    }
+
+    ret = IODispatchQueue::Create("com.hpiscsi.dext.vhba.interrupt",
+                                  0, 0, &ivars->interruptQueue);
+    if (ret != kIOReturnSuccess) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
+               "interrupt queue creation FAILED: 0x%x", ret);
+        return ret;
+    }
+
+    /* No notification queue — AsyncCompletion calls run inline (or
+     * are DispatchAsync'd onto workQueue when needed).  See
+     * fireBridgeAsyncCompletion. */
+
+    /* Atomic counters re-initialised — ctor already does this; reset
+     * here is defensive in case a re-init occurs. */
+    ivars->nextUniqueTaskID.store(1, std::memory_order_release);
+
+    /*
+     * Publish HBA constraints — see UserReportHBAConstraints_Impl for
+     * the rationale.  The framework requires this to be driven from
+     * the dext before UserInitializeController returns (Apple docs).
+     */
+    OSDictionary *constraints = OSDictionary::withCapacity(8);
+    if (!constraints) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
+               "OSDictionary::withCapacity for HBA constraints FAILED");
+        return kIOReturnNoMemory;
+    }
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
+           "calling UserReportHBAConstraints() now (manual)");
+    kern_return_t cRet = UserReportHBAConstraints(constraints);
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
+           "manual UserReportHBAConstraints() returned 0x%x, dict has %u keys",
+           cRet, constraints->getCount());
+    OSSafeReleaseNULL(constraints);
+    if (cRet != kIOReturnSuccess) {
+        return cRet;
+    }
+    /* Actual constraint values are logged inside
+     * UserReportHBAConstraints_Impl using the live local constants —
+     * no hardcoded restatement here. */
+
+    /* Force a manual UserGetDMASpecification round-trip.  See the
+     * 2026-04-25 cliff investigation in Readme.md. */
+    {
+        uint64_t              maxXfer = 0;
+        uint32_t              dmaAlign = 0;
+        uint8_t               addrBitsOut = 0;
+        DMAOutputSegmentType  segTypeOut = kDMAOutputSegmentHost64;
+
+        kern_return_t dRet = UserGetDMASpecification(
+            &maxXfer, &dmaAlign, &addrBitsOut, &segTypeOut);
+
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
+               "manual UserGetDMASpecification() returned 0x%x: "
+               "maxTransfer=%llu alignment=%u addrBits=%u segType=%d",
+               dRet,
+               (unsigned long long)maxXfer,
+               dmaAlign,
+               (unsigned)addrBitsOut,
+               (int)segTypeOut);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  Submission / completion ring allocation                            */
+    /* ------------------------------------------------------------------ */
+    /*
+     * Allocate the two shared rings as IOBufferMemoryDescriptors and
+     * map each one DEXT-side via CreateMapping.  The bridge maps the
+     * same IOMDs via IOConnectMapMemory64(memoryType=N) — see
+     * HPiSCSIDextUserClient::CopyClientMemoryForType_Impl.
+     *
+     * Same allocation pattern as the audio sample
+     * (CreatingAnAudioDeviceDriver/SimpleAudioDevice.cpp:159):
+     *   IOBufferMemoryDescriptor::Create(direction, bytes, 0, &buf)
+     *   buf->CreateMapping(0, 0, 0, 0, 0, &map)
+     */
+    ret = allocateRingBuffers();
+    if (ret != kIOReturnSuccess) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
+               "allocateRingBuffers FAILED: 0x%x", ret);
+        return ret;
+    }
+
+    /* No dedicated ringQueue — drainCompletionRing now runs on
+     * workQueue (the IOService default queue), per the single-work-
+     * queue refactor (2026-05-09).  See HPiSCSIDextInternal.h
+     * "No locks — single-work-queue serialisation". */
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
+           "rings allocated: submission=%u entries × %zu B, completion=%u entries × %zu B",
+           kHPiSCSIDextSubmissionRingEntries, sizeof(HPiSCSIDextSubmissionEntry),
+           kHPiSCSIDextCompletionRingEntries, sizeof(HPiSCSIDextCompletionEntry));
+
+    return kIOReturnSuccess;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Ring allocation helper                                             */
+/* ------------------------------------------------------------------ */
+
+kern_return_t
+HPiSCSIDextVHBA::allocateRingBuffers()
+{
+    kern_return_t ret = kIOReturnSuccess;
+
+    /* Header is 64 B; pad up to multiple of entryStride so entries
+     * stay aligned.  For now entries are <= 64 B so the header IS
+     * aligned to entry boundary. */
+    const size_t kHeaderBytes = sizeof(HPiSCSIDextRingHeader);
+
+    /* ----- Submission ring (DEXT → bridge) ----- */
+    {
+        const size_t entryBytes = sizeof(HPiSCSIDextSubmissionEntry);
+        const size_t totalBytes = kHeaderBytes
+                                + (size_t)kHPiSCSIDextSubmissionRingEntries * entryBytes;
+
+        ret = IOBufferMemoryDescriptor::Create(kIOMemoryDirectionInOut,
+                                               totalBytes,
+                                               0,
+                                               &ivars->submissionRingBuf);
+        if (ret != kIOReturnSuccess || !ivars->submissionRingBuf) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "allocateRingBuffers — "
+                   "submission IOBufferMemoryDescriptor::Create FAILED: 0x%x", ret);
+            return ret == kIOReturnSuccess ? kIOReturnNoMemory : ret;
+        }
+
+        ret = ivars->submissionRingBuf->CreateMapping(0, 0, 0, 0, 0,
+                                                      &ivars->submissionRingMap);
+        if (ret != kIOReturnSuccess || !ivars->submissionRingMap) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "allocateRingBuffers — "
+                   "submission CreateMapping FAILED: 0x%x", ret);
+            return ret == kIOReturnSuccess ? kIOReturnNoMemory : ret;
+        }
+
+        uint8_t *base = reinterpret_cast<uint8_t *>(ivars->submissionRingMap->GetAddress());
+        memset(base, 0, totalBytes);
+
+        ivars->submissionHdr     = reinterpret_cast<HPiSCSIDextRingHeader *>(base);
+        ivars->submissionEntries = reinterpret_cast<HPiSCSIDextSubmissionEntry *>(base + kHeaderBytes);
+
+        ivars->submissionHdr->entryCount  = kHPiSCSIDextSubmissionRingEntries;
+        ivars->submissionHdr->entryBytes  = (uint32_t)entryBytes;
+        ivars->submissionHdr->headerBytes = (uint32_t)kHeaderBytes;
+        /* head, tail, drainerRunning, producerEpoch, waitersWaiting
+         * already zero from the memset above. */
+        ivars->stats.submissionRingCap.store(
+            kHPiSCSIDextSubmissionRingEntries, std::memory_order_relaxed);
+    }
+
+    /* ----- Completion ring (bridge → DEXT) ----- */
+    {
+        const size_t entryBytes = sizeof(HPiSCSIDextCompletionEntry);
+        const size_t totalBytes = kHeaderBytes
+                                + (size_t)kHPiSCSIDextCompletionRingEntries * entryBytes;
+
+        ret = IOBufferMemoryDescriptor::Create(kIOMemoryDirectionInOut,
+                                               totalBytes,
+                                               0,
+                                               &ivars->completionRingBuf);
+        if (ret != kIOReturnSuccess || !ivars->completionRingBuf) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "allocateRingBuffers — "
+                   "completion IOBufferMemoryDescriptor::Create FAILED: 0x%x", ret);
+            return ret == kIOReturnSuccess ? kIOReturnNoMemory : ret;
+        }
+
+        ret = ivars->completionRingBuf->CreateMapping(0, 0, 0, 0, 0,
+                                                      &ivars->completionRingMap);
+        if (ret != kIOReturnSuccess || !ivars->completionRingMap) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "allocateRingBuffers — "
+                   "completion CreateMapping FAILED: 0x%x", ret);
+            return ret == kIOReturnSuccess ? kIOReturnNoMemory : ret;
+        }
+
+        uint8_t *base = reinterpret_cast<uint8_t *>(ivars->completionRingMap->GetAddress());
+        memset(base, 0, totalBytes);
+
+        ivars->completionHdr     = reinterpret_cast<HPiSCSIDextRingHeader *>(base);
+        ivars->completionEntries = reinterpret_cast<HPiSCSIDextCompletionEntry *>(base + kHeaderBytes);
+
+        ivars->completionHdr->entryCount  = kHPiSCSIDextCompletionRingEntries;
+        ivars->completionHdr->entryBytes  = (uint32_t)entryBytes;
+        ivars->completionHdr->headerBytes = (uint32_t)kHeaderBytes;
+        ivars->stats.completionRingCap.store(
+            kHPiSCSIDextCompletionRingEntries, std::memory_order_relaxed);
+    }
+
+    return kIOReturnSuccess;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Ring IOMD accessors (used by UserClient::CopyClientMemoryForType)  */
+/* ------------------------------------------------------------------ */
+
+IOBufferMemoryDescriptor *
+HPiSCSIDextVHBA::submissionRingIOMD()
+{
+    return ivars ? ivars->submissionRingBuf : nullptr;
+}
+
+IOBufferMemoryDescriptor *
+HPiSCSIDextVHBA::completionRingIOMD()
+{
+    return ivars ? ivars->completionRingBuf : nullptr;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Wake-action setters                                                */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Helper: replace the primaryUC pointer under hbaLock with retain
+ * discipline.  Called from both action-setter paths.  Caller holds
+ * the new UC implicitly (via this method's parameter); old UC is
+ * released after the lock drops.
+ */
+static void
+swapPrimaryUC_locked(HPiSCSIDextVHBA_IVars *ivars,
+                     HPiSCSIDextUserClient *newUC,
+                     HPiSCSIDextUserClient **outOldUC)
+{
+    *outOldUC = ivars->primaryUC;
+    if (newUC) newUC->retain();
+    ivars->primaryUC = newUC;
+}
+
+/*
+ * Architect-review fix E (CRITICAL DriverKit): an OSAction is the
+ * single-shot binding between (UC's wakePort, refcon, async-callback
+ * ABI).  Re-registering replaces the binding atomically under hbaLock,
+ * but any in-flight AsyncCompletion(oldAction, ...) call from the DEXT
+ * is allowed to complete because oldAction is refcounted and the call
+ * holds its own retain.  Log loudly on re-registration so the
+ * developer notices the (rare in practice) bridge reconnect dance.
+ */
+void
+HPiSCSIDextVHBA::setCompletionDrainedAction(HPiSCSIDextUserClient *uc,
+                                             OSAction *action)
+{
+    if (!ivars) return;
+    OSAction *oldAction = nullptr;
+    HPiSCSIDextUserClient *oldUC = nullptr;
+    bool replaced = false;
+    {
+        /* No lock — workQueue serialises this state. */
+        oldAction = ivars->completionDrainedAction;
+        replaced  = (oldAction != nullptr);
+        if (action) action->retain();
+        ivars->completionDrainedAction = action;
+        swapPrimaryUC_locked(ivars, uc, &oldUC);
+    }
+    if (replaced) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "setCompletionDrainedAction — "
+               "REPLACING existing OSAction (bridge reconnect path); "
+               "old action will be released after in-flight delivery completes");
+    }
+    if (oldAction) oldAction->release();
+    if (oldUC)     oldUC->release();
+}
+
+void
+HPiSCSIDextVHBA::setSubmissionDrainedAction(HPiSCSIDextUserClient *uc,
+                                             OSAction *action)
+{
+    if (!ivars) return;
+    OSAction *oldAction = nullptr;
+    HPiSCSIDextUserClient *oldUC = nullptr;
+    bool replaced = false;
+    {
+        /* No lock — workQueue serialises this state. */
+        oldAction = ivars->submissionDrainedAction;
+        replaced  = (oldAction != nullptr);
+        if (action) action->retain();
+        ivars->submissionDrainedAction = action;
+        swapPrimaryUC_locked(ivars, uc, &oldUC);
+    }
+    if (replaced) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "setSubmissionDrainedAction — "
+               "REPLACING existing OSAction (bridge reconnect path); "
+               "old action will be released after in-flight delivery completes");
+    }
+    if (oldAction) oldAction->release();
+    if (oldUC)     oldUC->release();
+}
+
+void
+HPiSCSIDextVHBA::setTaskCompletedAction(HPiSCSIDextUserClient *uc,
+                                         OSAction *action)
+{
+    if (!ivars) return;
+    OSAction *oldAction = nullptr;
+    HPiSCSIDextUserClient *oldUC = nullptr;
+    bool replaced = false;
+    {
+        /* No lock — workQueue serialises this state. */
+        oldAction = ivars->taskCompletedAction;
+        replaced  = (oldAction != nullptr);
+        if (action) action->retain();
+        ivars->taskCompletedAction = action;
+        swapPrimaryUC_locked(ivars, uc, &oldUC);
+    }
+    if (replaced) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "setTaskCompletedAction — "
+               "REPLACING existing OSAction (bridge reconnect path); "
+               "old action will be released after in-flight delivery completes");
+    }
+    if (oldAction) oldAction->release();
+    if (oldUC)     oldUC->release();
+}
+
+void
+HPiSCSIDextVHBA::notifyTaskCompleted(uint32_t taskTag)
+{
+    if (!ivars || taskTag == 0) return;
+
+    OSAction *action              = nullptr;
+    HPiSCSIDextUserClient *fireUC = nullptr;
+    {
+        /* No lock — workQueue serialises this state. */
+        if (ivars->taskCompletedAction && ivars->primaryUC) {
+            ivars->taskCompletedAction->retain();
+            ivars->primaryUC->retain();
+            action = ivars->taskCompletedAction;
+            fireUC = ivars->primaryUC;
+        }
+    }
+
+    if (action && fireUC) {
+        /* No notificationQueue — pass nullptr so the helper fires
+         * AsyncCompletion inline on workQueue.  See "No locks —
+         * single-work-queue serialisation" in HPiSCSIDextInternal.h. */
+        fireBridgeAsyncCompletion(nullptr,
+                                  fireUC,
+                                  action,
+                                  kIOReturnSuccess,
+                                  taskTag,
+                                  1);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Wake helpers (called from UC ExternalMethod selectors 13/14)       */
+/* ------------------------------------------------------------------ */
+
+void
+HPiSCSIDextVHBA::drainCompletionRingFromMIG()
+{
+    if (!ivars || !ivars->workQueue) return;
+    /* Dispatch onto workQueue (the canonical serialiser) — was
+     * ringQueue pre-2026-05-09 single-work-queue refactor. */
+    ivars->workQueue->DispatchAsync(^{
+        this->drainCompletionRing();
+    });
+}
+
+void
+HPiSCSIDextVHBA::wakeSubmissionProducers()
+{
+    /*
+     * No-op under the IOSleep-poll backpressure model — DriverKit's
+     * IOLib does NOT expose IOLockSleep/IOLockWakeup, so producers
+     * spin-poll the ring with IOSleep(1) instead of parking on a
+     * channel.  This selector is kept for ABI symmetry with the
+     * bridge but does no work.  See submitToRing for the polling
+     * loop.
+     */
+}
+
+void
+HPiSCSIDextVHBA::noteScsiPendingDelta(int32_t delta)
+{
+    if (!ivars || delta == 0) return;
+    if (delta > 0) {
+        ivars->stats.scsiPending.fetch_add(static_cast<uint32_t>(delta),
+                                            std::memory_order_relaxed);
+    } else {
+        ivars->stats.scsiPending.fetch_sub(static_cast<uint32_t>(-delta),
+                                            std::memory_order_relaxed);
+    }
+}
+
+void
+HPiSCSIDextVHBA::noteMgmtPendingDelta(int32_t delta)
+{
+    if (!ivars || delta == 0) return;
+    if (delta > 0) {
+        ivars->stats.mgmtPending.fetch_add(static_cast<uint32_t>(delta),
+                                            std::memory_order_relaxed);
+    } else {
+        ivars->stats.mgmtPending.fetch_sub(static_cast<uint32_t>(-delta),
+                                            std::memory_order_relaxed);
+    }
+}
+
+void
+HPiSCSIDextVHBA::noteScsiRejected()
+{
+    if (!ivars) return;
+    ivars->stats.scsiRejected.fetch_add(1, std::memory_order_relaxed);
+}
+
+void
+HPiSCSIDextVHBA::fillVhbaStats(HPiSCSIDextVhbaStatsSnapshot *out)
+{
+    if (!out) return;
+    /* Caller (UC ExternalMethod handler) already validated buffer size.
+     * Zero first so reserved tail bytes don't carry stale data across
+     * the IPC boundary. */
+    memset(out, 0, sizeof(*out));
+    out->version = kHPiSCSIDextVhbaStatsSnapshotVersion1;
+
+    if (!ivars) return;
+
+    /* All loads are std::atomic relaxed — non-blocking, no lock. */
+    out->submissionRingCapacity = ivars->stats.submissionRingCap.load(std::memory_order_relaxed);
+    out->completionRingCapacity = ivars->stats.completionRingCap.load(std::memory_order_relaxed);
+    out->targetCount            = ivars->stats.targetCount.load(std::memory_order_relaxed);
+
+    out->scsiFromFramework      = ivars->stats.scsiFromFramework.load(std::memory_order_relaxed);
+    out->scsiCompleted          = ivars->stats.scsiCompleted.load(std::memory_order_relaxed);
+    out->scsiRejected           = ivars->stats.scsiRejected.load(std::memory_order_relaxed);
+    out->scsiDropped            = ivars->stats.scsiDropped.load(std::memory_order_relaxed);
+    out->scsiPending            = ivars->stats.scsiPending.load(std::memory_order_relaxed);
+
+    out->mgmtFromFramework      = ivars->stats.mgmtFromFramework.load(std::memory_order_relaxed);
+    out->mgmtCompleted          = ivars->stats.mgmtCompleted.load(std::memory_order_relaxed);
+    out->mgmtPending            = ivars->stats.mgmtPending.load(std::memory_order_relaxed);
+
+    /* Ring header counters — atomic loads against shared memory. */
+    if (ivars->submissionHdr) {
+        HPiSCSIDextRingHeader *h = ivars->submissionHdr;
+        out->submissionHead           = __atomic_load_n(&h->head,           __ATOMIC_RELAXED);
+        out->submissionTail           = __atomic_load_n(&h->tail,           __ATOMIC_RELAXED);
+        out->submissionDrainerRunning = __atomic_load_n(&h->drainerRunning, __ATOMIC_RELAXED);
+        out->submissionWaitersWaiting = __atomic_load_n(&h->waitersWaiting, __ATOMIC_RELAXED);
+        out->submissionProducerEpoch  = __atomic_load_n(&h->producerEpoch,  __ATOMIC_RELAXED);
+    }
+    if (ivars->completionHdr) {
+        HPiSCSIDextRingHeader *h = ivars->completionHdr;
+        out->completionHead           = __atomic_load_n(&h->head,           __ATOMIC_RELAXED);
+        out->completionTail           = __atomic_load_n(&h->tail,           __ATOMIC_RELAXED);
+        out->completionDrainerRunning = __atomic_load_n(&h->drainerRunning, __ATOMIC_RELAXED);
+        out->completionWaitersWaiting = __atomic_load_n(&h->waitersWaiting, __ATOMIC_RELAXED);
+        out->completionProducerEpoch  = __atomic_load_n(&h->producerEpoch,  __ATOMIC_RELAXED);
+    }
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  drainCompletionRing — bridge → DEXT consumer                       */
+/* ------------------------------------------------------------------ */
+
+void
+HPiSCSIDextVHBA::drainCompletionRing()
+{
+    if (!ivars || !ivars->completionHdr || !ivars->completionEntries) {
+        return;
+    }
+    HPiSCSIDextRingHeader      *hdr     = ivars->completionHdr;
+    HPiSCSIDextCompletionEntry *entries = ivars->completionEntries;
+    const uint32_t              cap     = hdr->entryCount;
+
+    __atomic_store_n(&hdr->drainerRunning, 1, __ATOMIC_RELEASE);
+    const uint32_t epoch_at_start =
+        __atomic_load_n(&hdr->producerEpoch, __ATOMIC_ACQUIRE);
+
+    uint32_t drained = 0;
+    while (drained < kHPiSCSIDextDrainBatchSize) {
+        const uint32_t head = __atomic_load_n(&hdr->head, __ATOMIC_ACQUIRE);
+        const uint32_t tail = __atomic_load_n(&hdr->tail, __ATOMIC_RELAXED);
+        if (head == tail) break;
+
+        /* Copy entry out of the ring before advancing tail so the
+         * bridge can reuse the slot immediately. */
+        HPiSCSIDextCompletionEntry e = entries[tail % cap];
+        __atomic_store_n(&hdr->tail, tail + 1, __ATOMIC_RELEASE);
+
+        /* Decode target from encoded tag.  Look up + retain under
+         * hbaLock; if the target is gone (UC torn down before the
+         * completion arrived), drop the entry — the framework's
+         * task accounting has already been resolved by drain on
+         * removal. */
+        const uint32_t targetId = taskTagToTargetId(e.taskTag);
+        if (targetId >= kHPiSCSIDextMaxTargets) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "drainCompletionRing — "
+                   "dropping entry: tag=%u decodes targetId=%u out of range",
+                   e.taskTag, targetId);
+            ivars->stats.scsiDropped.fetch_add(1, std::memory_order_relaxed);
+            notifyTaskCompleted(e.taskTag);
+            drained++;
+            continue;
+        }
+        HPiSCSIDextTarget *t = nullptr;
+        {
+            /* No lock — workQueue serialises this state. */
+            t = targetTryRetain(ivars->targets[targetId]);
+        }
+        if (!t) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "drainCompletionRing — "
+                   "dropping entry: tag=%u target=%u not retainable",
+                   e.taskTag, targetId);
+            ivars->stats.scsiDropped.fetch_add(1, std::memory_order_relaxed);
+            notifyTaskCompleted(e.taskTag);
+            drained++;
+            continue;
+        }
+        /*
+         * Architect-review fix A (CRITICAL concurrency): the target's
+         * back-pointer to its owning UC is borrowed only — UC's
+         * lifecycle is bounded by IOKit refcount + the cmd structs in
+         * the pending map.  Between reading t->uc and calling
+         * completeTaskFromApp, a concurrent path (last cmd dtor,
+         * Stop_Impl) could drop the final UC retain and free the UC.
+         * Retain explicitly here for the duration of the call so
+         * ivars/ucLock stay valid.
+         */
+        HPiSCSIDextUserClient *uc = t->uc;
+        if (uc) {
+            uc->retain();
+            uc->completeTaskFromApp(&e, sizeof(e));
+            uc->release();
+        }
+        targetRelease(t);
+        drained++;
+    }
+
+    __atomic_store_n(&hdr->drainerRunning, 0, __ATOMIC_RELEASE);
+
+    /* Wake bridge-side producers parked on full-queue.  Route via
+     * primaryUC->AsyncCompletion since AsyncCompletion lives on
+     * IOUserClient (VHBA itself doesn't inherit from it). */
+    if (drained > 0) {
+        OSAction *action               = nullptr;
+        HPiSCSIDextUserClient *fireUC  = nullptr;
+        {
+            /* No lock — workQueue serialises this state. */
+            if (ivars->completionDrainedAction && ivars->primaryUC) {
+                ivars->completionDrainedAction->retain();
+                ivars->primaryUC->retain();
+                action = ivars->completionDrainedAction;
+                fireUC = ivars->primaryUC;
+            }
+        }
+        if (action && fireUC) {
+            /* No notificationQueue — pass nullptr so the helper fires
+         * AsyncCompletion inline on workQueue.  See "No locks —
+         * single-work-queue serialisation" in HPiSCSIDextInternal.h. */
+        fireBridgeAsyncCompletion(nullptr,
+                                      fireUC,
+                                      action,
+                                      kIOReturnSuccess,
+                                      0,
+                                      1);
+        }
+    }
+
+    /* Close the wake race: if the bridge enqueued AFTER our last
+     * head load (epoch bumped) OR there are still entries in the
+     * ring (head != tail) OR we hit the batch limit, redispatch. */
+    const uint32_t cur_head = __atomic_load_n(&hdr->head, __ATOMIC_ACQUIRE);
+    const uint32_t cur_tail = __atomic_load_n(&hdr->tail, __ATOMIC_RELAXED);
+    const uint32_t cur_epoch =
+        __atomic_load_n(&hdr->producerEpoch, __ATOMIC_ACQUIRE);
+    const bool more = (cur_head != cur_tail)
+                   || (cur_epoch != epoch_at_start)
+                   || (drained == kHPiSCSIDextDrainBatchSize);
+    if (more && ivars->workQueue) {
+        /* Self-redispatch onto workQueue (was ringQueue pre-2026-05-09
+         * single-work-queue refactor). */
+        ivars->workQueue->DispatchAsync(^{
+            this->drainCompletionRing();
+        });
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  submitToRing — DEXT → bridge producer                              */
+/* ------------------------------------------------------------------ */
+
+kern_return_t
+HPiSCSIDextVHBA::submitToRing(const HPiSCSIDextSubmissionEntry *entry)
+{
+    if (!ivars || !ivars->submissionHdr || !ivars->submissionEntries
+        || !entry) {
+        return kIOReturnNotReady;
+    }
+    HPiSCSIDextRingHeader      *hdr     = ivars->submissionHdr;
+    HPiSCSIDextSubmissionEntry *entries = ivars->submissionEntries;
+    const uint32_t              cap     = hdr->entryCount;
+
+    /*
+     * 2026-05-09 single-work-queue: no scsiCmdWaitLock.  All producers
+     * run on workQueue (serial), so head/tail check + entry write are
+     * already serialised against other producers.  The atomic ops on
+     * head/tail/producerEpoch remain because the BRIDGE (a different
+     * process) is the consumer and accesses these via shared memory.
+     *
+     * Producer protocol:
+     *   1. Re-test (head - tail) < entryCount.  If a slot is free,
+     *      write entry, bump head + epoch atomically, snapshot
+     *      drainerRunning, fire wake (if needed).
+     *   2. If full, increment waitersWaiting, IOSleep(1) ms, retry up
+     *      to a small bound.  Returning kIOReturnNoResources lets
+     *      UserProcessParallelTask complete the framework task with
+     *      DeliveryFailure instead of pinning the SCSI callback queue.
+     *
+     * IOSleep on workQueue is fine — the consumer is the bridge (a
+     * different process, not running on workQueue), so we can never
+     * starve our own consumer.
+     */
+    static constexpr uint32_t kSubmitRingFullRetryLimit = 8;
+    bool needWake = false;
+    for (uint32_t attempt = 0; attempt <= kSubmitRingFullRetryLimit; attempt++) {
+        const uint32_t head = __atomic_load_n(&hdr->head, __ATOMIC_RELAXED);
+        const uint32_t tail = __atomic_load_n(&hdr->tail, __ATOMIC_ACQUIRE);
+        if ((head - tail) < cap) {
+            /*
+             * Slot available — write entry, bump head + epoch.
+             *
+             * Architect-review fix G (HIGH performance): producerEpoch
+             * fetch_add uses RELEASE only.  The producer never reads
+             * back from this counter — only the consumer reads it
+             * (under ACQUIRE) at drain end to close the wake race.
+             */
+            entries[head % cap] = *entry;
+            __atomic_store_n(&hdr->head, head + 1, __ATOMIC_RELEASE);
+            __atomic_fetch_add(&hdr->producerEpoch, 1, __ATOMIC_RELEASE);
+            needWake =
+                (__atomic_load_n(&hdr->drainerRunning, __ATOMIC_ACQUIRE) == 0);
+            break;
+        }
+        /* Ring full — leave a marker so the bridge consumer wakes
+         * us via the kHPiSCSIDextWakeSubmissionProducers selector
+         * (no-op under this model but kept for ABI symmetry).
+         * Sleep + retry, bounded to avoid wedging the framework queue. */
+        if (attempt == kSubmitRingFullRetryLimit) {
+            return kIOReturnNoResources;
+        }
+        __atomic_fetch_add(&hdr->waitersWaiting, 1, __ATOMIC_ACQ_REL);
+        IOSleep(1);
+        __atomic_fetch_sub(&hdr->waitersWaiting, 1, __ATOMIC_ACQ_REL);
+        /* Loop and re-test head - tail. */
+    }
+
+    if (needWake) {
+        OSAction              *action = nullptr;
+        HPiSCSIDextUserClient *fireUC = nullptr;
+        {
+            /* No lock — workQueue serialises this state. */
+            if (ivars->submissionDrainedAction && ivars->primaryUC) {
+                ivars->submissionDrainedAction->retain();
+                ivars->primaryUC->retain();
+                action = ivars->submissionDrainedAction;
+                fireUC = ivars->primaryUC;
+            }
+        }
+        if (action && fireUC) {
+            /* No notificationQueue — pass nullptr so the helper fires
+         * AsyncCompletion inline on workQueue.  See "No locks —
+         * single-work-queue serialisation" in HPiSCSIDextInternal.h. */
+        fireBridgeAsyncCompletion(nullptr,
+                                      fireUC,
+                                      action,
+                                      kIOReturnSuccess,
+                                      0,
+                                      1);
+        }
+    }
+
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserStartController_Impl()
+{
+    if (ivars) {
+        ivars->controllerState.store(HPiSCSIDextVHBAState_Started,
+                                      std::memory_order_release);
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserStartController — controller "
+               "state→Started, nextUniqueTaskID=%u",
+               ivars->nextUniqueTaskID.load(std::memory_order_acquire));
+    } else {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserStartController — WARNING: ivars is NULL");
+    }
+
+    OSDictionary *hbaProps = OSDictionary::withCapacity(4);
+    if (hbaProps) {
+        OSString *vendor   = OSString::withCString("HPiSCSI");
+        OSString *product  = OSString::withCString("Initiator");
+        OSString *revision = OSString::withCString("1.0");
+        OSString *portDesc = OSString::withCString("iSCSI Initiator");
+
+        if (vendor)   hbaProps->setObject(kIOPropertyVendorNameKey,             vendor);
+        if (product)  hbaProps->setObject(kIOPropertyProductNameKey,            product);
+        if (revision) hbaProps->setObject(kIOPropertyProductRevisionLevelKey,   revision);
+        if (portDesc) hbaProps->setObject(kIOPropertyPortDescriptionKey,        portDesc);
+
+        kern_return_t setRet = UserSetHBAProperties(hbaProps);
+        if (setRet == kIOReturnSuccess) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserStartController — "
+                   "HBA properties set: Vendor=HPiSCSI Product=Initiator");
+        } else {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserStartController — "
+                   "UserSetHBAProperties FAILED: 0x%x", setRet);
+        }
+
+        OSSafeReleaseNULL(vendor);
+        OSSafeReleaseNULL(product);
+        OSSafeReleaseNULL(revision);
+        OSSafeReleaseNULL(portDesc);
+        OSSafeReleaseNULL(hbaProps);
+    }
+
+    return kIOReturnSuccess;
+}
+
+/* ------------------------------------------------------------------ */
+/*  HBA property reporting                                             */
+/* ------------------------------------------------------------------ */
+
+kern_return_t
+HPiSCSIDextVHBA::UserReportInitiatorIdentifier_Impl(uint64_t *id)
+{
+    if (id) *id = 7;
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserReportHighestSupportedDeviceID_Impl(uint64_t *id)
+{
+    if (id) *id = kHPiSCSIDextMaxTargets - 1;
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserReportMaximumTaskCount_Impl(uint32_t *count)
+{
+    if (count) *count = kHPiSCSIDextMaxTotalTasks;
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserDoesHBAPerformDeviceManagement_Impl(bool *result)
+{
+    if (result) *result = true;
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserReportHBAHighestLogicalUnitNumber_Impl(uint64_t *value)
+{
+    /*
+     * This is the protocol fallback limit Apple uses when REPORT LUNS
+     * fails.  It is not the target-id count.  Reporting 63 here makes the
+     * mount path brute-force TUR/probe LUNs 1..63 after any REPORT LUNS
+     * problem, amplifying stack-backed descriptor failures into an apparent
+     * filesystem hang.  Real multi-LUN targets are still discovered through
+     * REPORT LUNS when that command completes successfully.
+     */
+    if (value) *value = 0;
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserDoesHBASupportSCSIParallelFeature_Impl(uint32_t theValue, bool *result)
+{
+    bool supported = false;
+    switch (theValue) {
+    case kSCSIParallelFeature_WideDataTransfer:
+    case kSCSIParallelFeature_SynchronousDataTransfer:
+    case kSCSIParallelFeature_QuickArbitrationAndSelection:
+    case kSCSIParallelFeature_DoubleTransitionDataTransfers:
+    case kSCSIParallelFeature_InformationUnitTransfers:
+        supported = true;
+        break;
+    default:
+        break;
+    }
+
+    if (result) *result = supported;
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserInitializeTargetForID_Impl(SCSITargetIdentifier targetID)
+{
+    /*
+     * Look up the target struct in the slot.  Read under hbaLock and
+     * use the metadata only if the slot is non-null.  No retain/release
+     * needed — we don't keep the pointer past this function.
+     */
+    HPiSCSIDextTarget *t = nullptr;
+    if (ivars && targetID < kHPiSCSIDextMaxTargets) {
+        /* No lock — workQueue serialises this state. */
+        t = ivars->targets[targetID];
+    }
+
+    if (t) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeTargetForID — target %llu details: "
+               "deviceType=0x%02x capacity=%llu blocks blockSize=%u "
+               "removable=%u readOnly=%u",
+               targetID, t->deviceType, t->capacityBlocks,
+               t->blockSize, t->removable, t->readOnly);
+    } else {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeTargetForID — target %llu "
+               "not yet in local table (normal if framework probes before userCreateTarget)",
+               targetID);
+    }
+
+    OSDictionary *protocolDict = OSDictionary::withCapacity(3);
+    if (protocolDict) {
+        OSString *interconnect = OSString::withCString("iSCSI");
+        OSString *location     = OSString::withCString("External");
+        if (interconnect) {
+            protocolDict->setObject(kIOPropertyPhysicalInterconnectTypeKey, interconnect);
+            OSSafeReleaseNULL(interconnect);
+        }
+        if (location) {
+            protocolDict->setObject(kIOPropertyPhysicalInterconnectLocationKey, location);
+            OSSafeReleaseNULL(location);
+        }
+
+        bool iqnPublished = false;
+        if (t && t->iqn[0] != '\0') {
+            const char *iqn = t->iqn;
+            OSString *iqnString = OSString::withCString(iqn);
+            if (iqnString) {
+                protocolDict->setObject("iSCSI Qualified Name", iqnString);
+                OSSafeReleaseNULL(iqnString);
+                iqnPublished = true;
+                os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeTargetForID — "
+                       "publishing IQN=\"%{public}s\" for target %llu", iqn, targetID);
+            }
+        }
+
+        OSDictionary *hbaProps = OSDictionary::withCapacity(1);
+        if (hbaProps) {
+            hbaProps->setObject(kIOPropertyProtocolCharacteristicsKey, protocolDict);
+            kern_return_t setRet = UserSetHBAProperties(hbaProps);
+            if (setRet == kIOReturnSuccess) {
+                os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeTargetForID — "
+                       "set Protocol Characteristics: iSCSI/External IQN=%s (target %llu)",
+                       iqnPublished ? "yes" : "(not supplied)", targetID);
+            } else {
+                os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeTargetForID — "
+                       "UserSetHBAProperties FAILED: 0x%x (non-fatal)", setRet);
+            }
+            OSSafeReleaseNULL(hbaProps);
+        }
+        OSSafeReleaseNULL(protocolDict);
+    }
+
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserDoesHBAPerformAutoSense_Impl(bool *result)
+{
+    if (result) *result = true;
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserDoesHBASupportMultiPathing_Impl(bool *result)
+{
+    if (result) *result = false;
+    return kIOReturnSuccess;
+}
+
+/* ------------------------------------------------------------------ */
+/*  HBA constraints (framework callback)                               */
+/* ------------------------------------------------------------------ */
+
+kern_return_t
+HPiSCSIDextVHBA::UserReportHBAConstraints_Impl(OSDictionary *constraints)
+{
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserReportHBAConstraints — entering (constraints=%p)",
+           constraints);
+
+    if (!constraints) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserReportHBAConstraints — FAILED: NULL");
+        return kIOReturnBadArgument;
+    }
+
+    /*
+     * Single-segment contract per Apple Forum 805570 +
+     * IOStorageFamily/IORequest.cpp:88-122.  Locked-in values:
+     *   segByteCount = 128 KiB,  segCount = 1.
+     *   maxTransferSize = 1 MiB.
+     * Forum 805570 Rule 2: maxTransferSize ≥ segCount × segByteCount
+     *   → 1 MiB ≥ 1 × 128 KiB  ✓
+     * See Readme.md "2026-04-25 (evening)" entry for the full rationale.
+     */
+    const uint64_t kPerSegmentByteLimit = 128ULL * 1024ULL;
+    const uint64_t kMaxSegmentCount     = 1ULL;                     /* MUST remain 1 — when the framework
+                                                                       maps the BSD buffer into another
+                                                                       process it uses ONLY scatter-gather
+                                                                       entry[0] and ignores the rest.
+                                                                       Multi-segment loses data. */
+    const uint64_t kSegAlignBytes       = 1ULL;                     /* 1-byte per-IOVA-segment alignment;
+                                                                       virtual HBA over network does no
+                                                                       hardware DMA, so any byte alignment
+                                                                       is acceptable. */
+    /*
+     * kIOMinimumHBADataAlignmentMaskKey encoding (per
+     * IOSCSIParallelControllerCharacteristics.h:91-95): "the alignment
+     * mask used when allocating per-task HBA data.  It allows the HBA
+     * to declare whether or not it supports 64-bit addressability and
+     * what the minimum byte alignment is for the data.  E.g. By
+     * specifying 0x0000FFFFFFFFFFFEULL, the controller would be
+     * indicating that it supports 48-bits of addressability, but at a
+     * minimum of being 2-byte aligned."
+     *
+     * Format: bits set in the mask = bits PERMITTED in valid
+     * addresses.  Bits NOT set must be zero.
+     *   - Trailing zeros in the mask  → alignment requirement
+     *     (low N bits zero in mask = 2^N-byte aligned).
+     *   - Upper zeros in the mask     → addressability limit
+     *     (top set bit + 1 = bits of addressability).
+     *
+     * Examples:
+     *   0x00000000FFFFFFF0  → kernel default: 16-byte aligned,
+     *                         32-bit addressable
+     *                         (IOSCSIParallelInterfaceController.cpp:2254).
+     *   0x0000FFFFFFFFFFFE  → header example: 2-byte aligned,
+     *                         48-bit addressable.
+     *   0xFFFFFFFFFFFFFFFF  → ours: 1-byte aligned (no alignment
+     *                         requirement), 64-bit addressable.
+     *
+     * Earlier values:
+     *   0x3F (= 64ULL - 1ULL) — inverted encoding, treated by the
+     *     framework as "valid addresses 0..63".  Latent because
+     *     UserReportHBASpecificTaskDataSize=0 means the only kernel
+     *     consumer (SCSIParallelTask::Create) never allocates the
+     *     per-task HBA buffer, but exposed as a service property
+     *     to higher-layer DMA-prep paths.
+     *   0xFFFFFFFFFFFFFFC0 — 64-byte aligned, 64-bit addressable.
+     *     Tightened intentionally to match the DMA spec's prior
+     *     `alignment=64`.  Reverted to fully permissive below
+     *     because we are a virtual HBA over network — no hardware
+     *     DMA, no alignment requirement.
+     */
+    const uint64_t kAlignMaskBytes      = 0xFFFFFFFFFFFFFFFFULL;    /* 1-byte aligned, 64-bit addressable */
+    const uint64_t kAddrBits            = 64ULL;
+    const uint64_t kMaxByteRWBytes      = 1ULL * 1024ULL * 1024ULL; /* 1 MiB */
+
+    auto *segCountRead  = OSNumber::withNumber(kMaxSegmentCount,    64);
+    auto *segCountWrite = OSNumber::withNumber(kMaxSegmentCount,    64);
+    auto *segByteRead   = OSNumber::withNumber(kPerSegmentByteLimit, 64);
+    auto *segByteWrite  = OSNumber::withNumber(kPerSegmentByteLimit, 64);
+    auto *segAlign      = OSNumber::withNumber(kSegAlignBytes,      64);
+    auto *addrBits      = OSNumber::withNumber(kAddrBits,           64);
+    auto *alignMask     = OSNumber::withNumber(kAlignMaskBytes,     64);
+    auto *maxByteRead   = OSNumber::withNumber(kMaxByteRWBytes,     64);
+    auto *maxByteWrite  = OSNumber::withNumber(kMaxByteRWBytes,     64);
+
+    constraints->setObject(kIOMaximumSegmentCountReadKey,          segCountRead);
+    constraints->setObject(kIOMaximumSegmentCountWriteKey,         segCountWrite);
+    constraints->setObject(kIOMaximumSegmentByteCountReadKey,      segByteRead);
+    constraints->setObject(kIOMaximumSegmentByteCountWriteKey,     segByteWrite);
+    constraints->setObject(kIOMinimumSegmentAlignmentByteCountKey, segAlign);
+    constraints->setObject(kIOMaximumSegmentAddressableBitCountKey, addrBits);
+    constraints->setObject(kIOMinimumHBADataAlignmentMaskKey,      alignMask);
+    constraints->setObject(kIOMaximumByteCountReadKey,             maxByteRead);
+    constraints->setObject(kIOMaximumByteCountWriteKey,            maxByteWrite);
+
+    {
+        unsigned int populated = constraints->getCount();
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX
+               "UserReportHBAConstraints — dict populated with %u keys "
+               "(segCount=%llu segByteCount=%llu segAlign=%llu addrBits=%llu "
+               "alignMask=0x%llx maxByte=%llu)",
+               populated,
+               (unsigned long long)kMaxSegmentCount,
+               (unsigned long long)kPerSegmentByteLimit,
+               (unsigned long long)kSegAlignBytes,
+               (unsigned long long)kAddrBits,
+               (unsigned long long)kAlignMaskBytes,
+               (unsigned long long)kMaxByteRWBytes);
+
+        kern_return_t setRet = SetProperties(constraints);
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX
+               "UserReportHBAConstraints — SetProperties(constraints) returned 0x%x %s",
+               setRet,
+               setRet == kIOReturnSuccess ? "(OK)"
+                 : setRet == kIOReturnUnsupported ? "(UNSUPPORTED)"
+                 : "(FAILED)");
+    }
+
+    OSSafeReleaseNULL(segCountRead);
+    OSSafeReleaseNULL(segCountWrite);
+    OSSafeReleaseNULL(segByteRead);
+    OSSafeReleaseNULL(segByteWrite);
+    OSSafeReleaseNULL(segAlign);
+    OSSafeReleaseNULL(addrBits);
+    OSSafeReleaseNULL(alignMask);
+    OSSafeReleaseNULL(maxByteRead);
+    OSSafeReleaseNULL(maxByteWrite);
+
+    return kIOReturnSuccess;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Power state management                                             */
+/* ------------------------------------------------------------------ */
+
+kern_return_t
+HPiSCSIDextVHBA::SetPowerState_Impl(uint32_t powerStateOrdinal)
+{
+    /*
+     * Power state is no longer stored separately — controllerState
+     * already encodes "running vs not running" semantics.  We log
+     * the transition and acknowledge by calling super.
+     *
+     * Hard-power-off transitions could in principle flip
+     * controllerState→Stopped, but the framework expects that to be
+     * driven by Stop_Impl rather than SetPowerState; we keep the
+     * states orthogonal here.
+     */
+    if (powerStateOrdinal == kIOServicePowerCapabilityOn) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "SetPowerState — ON");
+    } else if (powerStateOrdinal == kIOServicePowerCapabilityOff) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "SetPowerState — OFF");
+    } else if (powerStateOrdinal == kIOServicePowerCapabilityPause) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "SetPowerState — PAUSE");
+    }
+
+    return SetPowerState(powerStateOrdinal, SUPERDISPATCH);
+}
+
+/* ------------------------------------------------------------------ */
+/*  DMA specification                                                  */
+/* ------------------------------------------------------------------ */
+
+kern_return_t
+HPiSCSIDextVHBA::UserGetDMASpecification_Impl(
+    uint64_t *maxTransferSize,
+    uint32_t *alignment,
+    uint8_t *numAddressBits,
+    DMAOutputSegmentType *segmentType)
+{
+    if (maxTransferSize) *maxTransferSize = 1ULL * 1024ULL * 1024ULL;  /* 1 MiB */
+    if (alignment)       *alignment       = 1;    /* 2026-04-27: 64 → 1 byte; virtual HBA over network
+                                                     does no hardware DMA, no alignment requirement. */
+    if (numAddressBits)  *numAddressBits  = 64;   /* full 64-bit addressing */
+    if (segmentType)     *segmentType     = kDMAOutputSegmentHost64;
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserMapHBAData_Impl(uint32_t *uniqueTaskID)
+{
+    if (!ivars || !uniqueTaskID) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserMapHBAData — FAILED: bad argument "
+               "(ivars=%p uniqueTaskID=%p)", ivars, uniqueTaskID);
+        return kIOReturnBadArgument;
+    }
+
+    /* Hot path — atomic increment, lock-free.  Wraps to 1 to keep
+     * 0 reserved as "unset". */
+    uint32_t newId = ivars->nextUniqueTaskID.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (newId == 0) {
+        /* Wrap-around: bump again so we land on 1. */
+        newId = ivars->nextUniqueTaskID.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (newId == 0) newId = 1;
+    }
+    *uniqueTaskID = newId;
+
+    return kIOReturnSuccess;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Bundled task APIs — opt out                                        */
+/* ------------------------------------------------------------------ */
+
+kern_return_t
+HPiSCSIDextVHBA::UserMapBundledParallelTaskCommandAndResponseBuffers_Impl(
+    IOBufferMemoryDescriptor *parallelCommandIOMemoryDescriptor,
+    IOBufferMemoryDescriptor *parallelResponseIOMemoryDescriptor)
+{
+    return kIOReturnUnsupported;
+}
+
+void
+HPiSCSIDextVHBA::UserProcessBundledParallelTasks_Impl(
+    const uint16_t parallelRequestSlotIndices[kMaxBundledParallelTasks],
+    uint16_t parallelRequestSlotIndicesCount,
+    OSAction *completion)
+{
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessBundledParallelTasks — WARNING: "
+           "called unexpectedly; count=%u — failing all", parallelRequestSlotIndicesCount);
+    if (completion) {
+        uint16_t responseSlots[kMaxBundledParallelTasks] = {};
+        BundledParallelTaskCompletion(completion, responseSlots, 0, SUPERDISPATCH);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  SCSI task processing                                               */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Helper — fail a task with DeliveryFailure on `completion`.  Used at
+ * every reject site in UserProcessParallelTask_Impl to keep the cleanup
+ * code uniform.
+ *
+ * NOTE: `SUPERDISPATCH` expands to `&super::_Dispatch`, which only
+ * resolves inside a member function of a class whose iig-generated
+ * header defines `super`.  This free function cannot use the macro
+ * directly — the caller (a member function) passes the dispatch
+ * method through `superDispatch`.
+ */
+static void
+failParallelTask(SCSIUserParallelTask &req,
+                 uint32_t *response,
+                 OSAction *completion,
+                 IOUserSCSIParallelInterfaceController *vhba,
+                 OSDispatchMethod superDispatch)
+{
+    /*
+     * Reject paths have not accepted ownership of the task, so use the
+     * framework's synchronous failure contract: any response other than
+     * Request_In_Process makes IOSCSIParallelInterfaceDevice remove and
+     * complete the task itself.  Do not call ParallelTaskCompletion here;
+     * that would be a second completion for the same framework task.
+     */
+    HPiSCSIDextVHBA *hba = vhba ? static_cast<HPiSCSIDextVHBA *>(vhba) : nullptr;
+    (void)req;
+    (void)completion;
+    (void)superDispatch;
+    if (response) {
+        *response = kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
+    }
+
+    /* Stats: one increment per failParallelTask call covers all six
+     * UserProcessParallelTask reject paths (not-ready, no-target,
+     * no-uc, UserGetDataBuffer-fail, GetLength-zero, enqueueTask-fail).
+     * vhba is HPiSCSIDextVHBA upcast; downcast safe — only ourselves
+     * call into here. */
+    if (hba) {
+        hba->noteScsiRejected();
+    }
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserProcessParallelTask_Impl(
+    SCSIUserParallelTask parallelRequest,
+    uint32_t *response,
+    OSAction *completion)
+{
+    /* Stats: count every framework-issued task at the entry point,
+     * BEFORE any reject/accept decision.  Atomic, no lock contention. */
+    if (ivars) {
+        ivars->stats.scsiFromFramework.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    uint8_t cdbSize = parallelRequest.fCommandSize;
+    if (cdbSize > 16) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — WARNING: "
+               "CDB truncated %u → 16 bytes (target=%llu ctrlID=%llu opcode=0x%02x)",
+               cdbSize,
+               parallelRequest.fTargetID,
+               parallelRequest.fControllerTaskIdentifier,
+               parallelRequest.fCommandDescriptorBlock[0]);
+        cdbSize = 16;
+    }
+
+    if (!ivars
+        || ivars->controllerState.load(std::memory_order_acquire) != HPiSCSIDextVHBAState_Started
+        || !response) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — REJECTED: not ready");
+        failParallelTask(parallelRequest, response, completion, this, SUPERDISPATCH);
+        return kIOReturnSuccess;
+    }
+
+    /*
+     * Target lookup with state-guarded retain.  Lock guards the slot
+     * read; targetTryRetain CAS-bumps refCnt only if state==Started,
+     * so a concurrent userRemoveTarget that already flipped state to
+     * Draining cannot grant a new reference.  Once retained the
+     * target stays alive until targetRelease, regardless of slot
+     * mutation in the meantime.
+     *
+     * `t` is held with a refcount across the slow ops below
+     * (UserGetDataBuffer + enqueueTask).  Release on every exit path.
+     */
+    const uint32_t targetId = static_cast<uint32_t>(parallelRequest.fTargetID);
+    HPiSCSIDextTarget *t = nullptr;
+    if (targetId < kHPiSCSIDextMaxTargets) {
+        /* No lock — workQueue serialises this state. */
+        t = targetTryRetain(ivars->targets[targetId]);
+    }
+
+    if (!t) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — REJECTED: "
+               "target %u unavailable (no slot or draining)", targetId);
+        failParallelTask(parallelRequest, response, completion, this, SUPERDISPATCH);
+        return kIOReturnSuccess;
+    }
+
+    HPiSCSIDextUserClient *client = t->uc;
+    if (!client) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — REJECTED: "
+               "target %u has no UC", targetId);
+        targetRelease(t);
+        failParallelTask(parallelRequest, response, completion, this, SUPERDISPATCH);
+        return kIOReturnSuccess;
+    }
+
+    /* Map data direction. */
+    uint8_t dataDirection = kHPiSCSIDextDataNone;
+    switch (parallelRequest.fTransferDirection) {
+        case kSCSIDataTransfer_FromTargetToInitiator:
+            dataDirection = kHPiSCSIDextDataRead; break;
+        case kSCSIDataTransfer_FromInitiatorToTarget:
+            dataDirection = kHPiSCSIDextDataWrite; break;
+        default:
+            dataDirection = kHPiSCSIDextDataNone; break;
+    }
+
+    /* SAM-5 LUN extraction. */
+    uint64_t lun = 0;
+    {
+        const uint8_t *lb = parallelRequest.fLogicalUnitBytes;
+        lun = ((uint64_t)(lb[0] & 0x3F) << 8) | (uint64_t)lb[1];
+    }
+
+    uint32_t transferLength = static_cast<uint32_t>(parallelRequest.fRequestedTransferCount);
+
+    IOBufferMemoryDescriptor *dataBufDescForTask = nullptr;
+    if ((dataDirection == kHPiSCSIDextDataRead || dataDirection == kHPiSCSIDextDataWrite)
+        && transferLength > 0) {
+        IOBufferMemoryDescriptor *dataBufDesc = nullptr;
+        kern_return_t dataRet = UserGetDataBuffer(
+            parallelRequest.fTargetID,
+            parallelRequest.fControllerTaskIdentifier,
+            &dataBufDesc);
+
+        if (dataRet != kIOReturnSuccess || !dataBufDesc) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — REJECTED: "
+                   "UserGetDataBuffer failed (ret=0x%x target=%llu taskID=%llu cdb0=0x%02x xferLen=%u)",
+                   dataRet, parallelRequest.fTargetID, parallelRequest.fControllerTaskIdentifier,
+                   parallelRequest.fCommandDescriptorBlock[0], transferLength);
+            targetRelease(t);
+            /* NOTE: dataBufDesc is NULL here (UserGetDataBuffer failed),
+             * so no release is needed.  This early-reject path is
+             * exercised at mount time on commands like
+             * DetermineMediumWriteProtectState which Apple wraps with
+             * IOMemoryDescriptor::withAddress over a STACK-allocated
+             * buffer (SCSI_Sense_Data / UInt8 modeBuffer[16] —
+             * IOSCSIBlockCommandsDevice.cpp:2117–2155).  If the
+             * framework cannot translate that to a DriverKit-compatible
+             * IOBufferMemoryDescriptor for the dext IPC boundary,
+             * UserGetDataBuffer returns failure and we land here. */
+            failParallelTask(parallelRequest, response, completion, this, SUPERDISPATCH);
+            return kIOReturnSuccess;
+        }
+
+        uint64_t dataBufLen = 0;
+        if (dataBufDesc->GetLength(&dataBufLen) != kIOReturnSuccess || dataBufLen == 0) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — REJECTED: "
+                   "GetLength failed/zero target=%llu taskID=%llu cdb0=0x%02x xferLen=%u dataBufLen=%llu",
+                   parallelRequest.fTargetID, parallelRequest.fControllerTaskIdentifier,
+                   parallelRequest.fCommandDescriptorBlock[0], transferLength,
+                   (unsigned long long)dataBufLen);
+            /*
+             * H3 fix (mount-crash investigation, 2026-04-27, retained
+             * in mount-fix v2.7.7):
+             * UserGetDataBuffer succeeded and handed us a +1 IOMD retain.
+             * In this early-reject branch the IOMD never reaches
+             * postTask, so the v2.7.7 ownership-transfer contract does
+             * NOT apply — caller still owns the +1, and we must release
+             * it here before failing the task.  Without this release,
+             * every GetLength==0 reject would leak the +1 retain.
+             *
+             * This path is rare in normal I/O (fio's randwrite never
+             * hit GetLength==0) but mount-time probe sequences pass
+             * sub-block-sized stack-backed IOMDs through the iig
+             * boundary — those are the candidates for hitting this
+             * branch if the framework's translation produces a
+             * zero-length IOMD.
+             */
+            dataBufDesc->release();
+            targetRelease(t);
+            failParallelTask(parallelRequest, response, completion, this, SUPERDISPATCH);
+            return kIOReturnSuccess;
+        }
+
+        /*
+         * IOMD ownership note (verified against Apple's
+         * SCSIControllerDriverKit/IOUserSCSIParallelInterfaceController.iig
+         * and SCSIControllerDriverKit.exports, 2026-04-26; ownership
+         * model rewritten in mount-fix v2.7.7, 2026-04-27):
+         *
+         * UserGetDataBuffer is a framework-provided method (NOT a dext
+         * callback — it is absent from the SCSIControllerDriverKit
+         * exports list as a `_Invoke` symbol).  The dext invokes it
+         * across the iig IPC boundary, and per iig out-parameter
+         * convention for cross-process IOObject** results, the
+         * framework hands the dext a +1 retain.  The dext owns that
+         * retain.
+         *
+         * In v2.7.4 we balanced the +1 by retaining a SECOND time in
+         * postTask (cmd->dataBufDesc) and releasing the caller-side
+         * +1 inline after enqueueTask.  That fixed the fio randwrite
+         * resource-exhaustion crash (524k leaked IOMDs), but introduced
+         * a fast-completion race window: under mount-time fskit.exfat
+         * probes, the cmd dtor on the bridge async path could free the
+         * IOMD before our inline release ran, producing a 288-byte UAF
+         * (panic-full-2026-04-27-{04,08}.0002).
+         *
+         * v2.7.7 closes the window by transferring sole ownership of
+         * the +1 into cmd inside postTask — single retain, single
+         * release.  Caller does not release after enqueueTask; postTask
+         * handles all early-return paths (including its own internal
+         * failures) via inline release or via cmd dtor.
+         */
+        dataBufDescForTask = dataBufDesc;
+    }
+
+    /* Enqueue: the UC inserts a HPiSCSIDEXTVHBAPendingSCSICmd into
+     * its target's pendingScsiCmds map (keyed by the encoded tag)
+     * and fires AsyncCompletion.
+     *
+     * IOMD OWNERSHIP TRANSFER (mount-fix v2.7.7):
+     * postTask now UNCONDITIONALLY takes ownership of the +1 retain
+     * on `dataBufDescForTask` from UserGetDataBuffer.  Every exit
+     * path inside postTask either stores the IOMD into cmd (cmd dtor
+     * later releases) or releases inline.  Callers MUST NOT release
+     * after this call, even on enqueueTask failure — see postTask
+     * commentary above for the mount-time UAF that motivated this
+     * single-ownership rewrite. */
+    kern_return_t enqRet = client->enqueueTask(
+        parallelRequest.fTargetID,
+        parallelRequest.fControllerTaskIdentifier,
+        parallelRequest.fCommandDescriptorBlock,
+        cdbSize,
+        dataDirection,
+        transferLength,
+        parallelRequest.fTimeoutInMilliSec,
+        lun,
+        completion,
+        dataBufDescForTask);
+
+    /* dataBufDescForTask is now owned by postTask (success path: cmd
+     * holds the +1; failure path: postTask released inline).  Do NOT
+     * release here — would double-release. */
+
+    if (enqRet != kIOReturnSuccess) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — enqueueTask FAILED: 0x%x", enqRet);
+        targetRelease(t);
+        failParallelTask(parallelRequest, response, completion, this, SUPERDISPATCH);
+        return kIOReturnSuccess;
+    }
+
+    *response = kSCSIServiceResponse_Request_In_Process;
+    targetRelease(t);
+    return kIOReturnSuccess;
+}
+
+/* ------------------------------------------------------------------ */
+/*  SCSI SAM task management                                           */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Acquire-and-retain the target for a task-mgmt op.  Returns nullptr
+ * if the target slot is empty or the target is not in Started state.
+ *
+ * Caller MUST call targetRelease() on the returned pointer when done.
+ */
+static HPiSCSIDextTarget *
+retainTargetForMgmt(HPiSCSIDextVHBA_IVars *ivars, uint32_t targetId)
+{
+    if (!ivars || targetId >= kHPiSCSIDextMaxTargets) return nullptr;
+    /* No lock — workQueue serialises this state. */
+    return targetTryRetain(ivars->targets[targetId]);
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserAbortTaskRequest_Impl(
+    uint64_t theT, uint64_t theL, uint64_t theQ, uint32_t *response)
+{
+    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t targetId = static_cast<uint32_t>(theT);
+    HPiSCSIDextTarget *t = retainTargetForMgmt(ivars, targetId);
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserAbortTaskRequest — target=%u lun=%llu tag=%llu target=%p",
+           targetId, theL, theQ, t);
+
+    if (t) {
+        /*
+         * Do not call drainPendingTasks() here.  Task-management callbacks
+         * are recovery requests, not target teardown.  The old path put the
+         * target into Draining forever and rejected all later filesystem
+         * probes before they reached the bridge.
+         *
+         * We do not yet deliver SAM task management to the iSCSI session, so
+         * report FUNCTION_REJECTED just like the OSS base implementation.
+         */
+        targetRelease(t);
+    }
+
+    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
+    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserAbortTaskSetRequest_Impl(
+    uint64_t theT, uint64_t theL, uint32_t *response)
+{
+    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t targetId = static_cast<uint32_t>(theT);
+    HPiSCSIDextTarget *t = retainTargetForMgmt(ivars, targetId);
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserAbortTaskSetRequest — target=%u lun=%llu target=%p",
+           targetId, theL, t);
+
+    if (t) {
+        /* Recovery request; keep target Started and report unsupported. */
+        targetRelease(t);
+    }
+
+    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
+    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserClearACARequest_Impl(
+    uint64_t theT, uint64_t theL, uint32_t *response)
+{
+    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserClearACARequest — target=%llu lun=%llu", theT, theL);
+    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
+    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserClearTaskSetRequest_Impl(
+    uint64_t theT, uint64_t theL, uint32_t *response)
+{
+    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t targetId = static_cast<uint32_t>(theT);
+    HPiSCSIDextTarget *t = retainTargetForMgmt(ivars, targetId);
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserClearTaskSetRequest — target=%u lun=%llu target=%p",
+           targetId, theL, t);
+
+    if (t) {
+        /* Recovery request; keep target Started and report unsupported. */
+        targetRelease(t);
+    }
+
+    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
+    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserLogicalUnitResetRequest_Impl(
+    uint64_t theT, uint64_t theL, uint32_t *response)
+{
+    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t targetId = static_cast<uint32_t>(theT);
+    HPiSCSIDextTarget *t = retainTargetForMgmt(ivars, targetId);
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserLogicalUnitResetRequest — target=%u lun=%llu target=%p",
+           targetId, theL, t);
+
+    if (t) {
+        /* Recovery request; keep target Started and report unsupported. */
+        targetRelease(t);
+    }
+
+    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
+    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::UserTargetResetRequest_Impl(uint64_t theT, uint32_t *response)
+{
+    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t targetId = static_cast<uint32_t>(theT);
+    HPiSCSIDextTarget *t = retainTargetForMgmt(ivars, targetId);
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserTargetResetRequest — target=%u target=%p", targetId, t);
+
+    if (t) {
+        /* Recovery request; keep target Started and report unsupported. */
+        targetRelease(t);
+    }
+
+    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
+    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    return kIOReturnSuccess;
+}
+
+/* ------------------------------------------------------------------ */
+/*  UserClient interface (LOCALONLY)                                   */
+/* ------------------------------------------------------------------ */
+
+/*
+ * attachUserClient — bookkeeping only under the new design.
+ *
+ * The previous implementation maintained a clients[64] array to track
+ * which UCs were attached to the HBA so task-mgmt callbacks could
+ * scan them.  Under the refactored design each UC owns exactly one
+ * target, the target's pointer is installed in targets[targetId] in
+ * userCreateTarget, and routing goes via targets[t]->uc.  The old
+ * clients[] / nextClientId pair has no remaining function — we
+ * simply bump refCnt for telemetry and return a synthetic clientId
+ * derived from refCnt.
+ */
+uint32_t
+HPiSCSIDextVHBA::attachUserClient(HPiSCSIDextUserClient * client)
+{
+    if (!ivars || !client) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "attachUserClient — FAILED: ivars=%p client=%p",
+               ivars, client);
+        return UINT32_MAX;
+    }
+
+    uint32_t newCnt = ivars->refCnt.fetch_add(1, std::memory_order_relaxed) + 1;
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "attachUserClient — refCnt=%u (synthetic clientId)", newCnt);
+    return newCnt;
+}
+
+void
+HPiSCSIDextVHBA::detachUserClient(HPiSCSIDextUserClient * client)
+{
+    if (!ivars || !client) return;
+
+    uint32_t old = ivars->refCnt.fetch_sub(1, std::memory_order_acq_rel);
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "detachUserClient — refCnt %u → %u",
+           old, (old > 0 ? old - 1 : 0));
+}
+
+/* ------------------------------------------------------------------ */
+/*  userCreateTarget / userRemoveTarget                                 */
+/* ------------------------------------------------------------------ */
+
+kern_return_t
+HPiSCSIDextVHBA::userCreateTarget(const void * args, uint32_t argsSize,
+                                   HPiSCSIDextUserClient * client)
+{
+    if (!ivars || !args || argsSize < sizeof(HPiSCSIDextCreateTargetArgs) || !client) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget — FAILED: bad argument "
+               "(ivars=%p args=%p argsSize=%u client=%p)", ivars, args, argsSize, client);
+        return kIOReturnBadArgument;
+    }
+
+    const HPiSCSIDextCreateTargetArgs *a =
+        static_cast<const HPiSCSIDextCreateTargetArgs *>(args);
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget — request: id=%u type=0x%02x "
+           "capacity=%llu blocks blockSize=%u removable=%u readOnly=%u",
+           a->targetId, a->deviceType, a->capacityBlocks,
+           a->blockSize, a->removable, a->readOnly);
+
+    if (a->targetId >= kHPiSCSIDextMaxTargets) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget — FAILED: targetId=%u >= max=%u",
+               a->targetId, kHPiSCSIDextMaxTargets);
+        return kIOReturnBadArgument;
+    }
+
+    /*
+     * Allocate the new HPiSCSIDextTarget.  Trivial ctor (no lock alloc,
+     * no syscalls — just zero-initialise atomic counters).
+     */
+    auto *t = new HPiSCSIDextTarget();
+    if (!t) {
+        return kIOReturnNoMemory;
+    }
+
+    /* Set-once metadata. */
+    t->targetId       = a->targetId;
+    t->capacityBlocks = a->capacityBlocks;
+    t->blockSize      = a->blockSize;
+    t->deviceType     = a->deviceType;
+    t->removable      = a->removable;
+    t->readOnly       = a->readOnly;
+    memcpy(t->vendorId,  a->vendorId,  kHPiSCSIDextVendorIdLength);
+    memcpy(t->productId, a->productId, kHPiSCSIDextProductIdLength);
+    memcpy(t->iqn,       a->iqn,       kHPiSCSIDextMaxIQNLength);
+    t->iqn[kHPiSCSIDextMaxIQNLength - 1] = '\0';
+    t->uc = client;     /* borrowed back-pointer; UC owns t */
+
+    if (t->iqn[0] != '\0') {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget — target %u IQN=\"%{public}s\"",
+               a->targetId, t->iqn);
+    }
+
+    /*
+     * Install in slot AND publish to UC's ownedTarget under hbaLock,
+     * then transition state to Started — all in the SAME critical
+     * section.  This eliminates the previous race window in which:
+     *   (a) slot was installed under hbaLock,
+     *   (b) lock dropped,
+     *   (c) setOwnedTarget(t) ran lock-free,
+     * during which a concurrent userRemoveTarget could observe
+     * t->uc==client (set at line ~261 above) but the UC's ownedTarget
+     * was nullptr — leaving the two views of ownership inconsistent.
+     *
+     * setOwnedTarget takes the UC's ucLock.  Lock order is hbaLock →
+     * ucLock; userRemoveTarget acquires only hbaLock at step 1, so
+     * no inverse-order acquisition can deadlock.  Verified call sites:
+     *   - postTask: ucLock first (resolves ownedTarget), then targetLock.
+     *     Never touches hbaLock.  No conflict.
+     *   - drainPendingTasks: ucLock briefly to read ownedTarget, then
+     *     targetLock.  Never touches hbaLock.  No conflict.
+     */
+    bool installed = false;
+    {
+        /* No lock — workQueue serialises this state. */
+        if (ivars->targets[a->targetId] != nullptr) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget — FAILED: target %u "
+                   "slot already occupied", a->targetId);
+        } else {
+            ivars->targets[a->targetId] = t;
+            client->setOwnedTarget(t);
+            t->state.store(HPiSCSIDextTargetState_Started, std::memory_order_release);
+            installed = true;
+            ivars->stats.targetCount.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    if (!installed) {
+        /* Slot lost — discard the freshly-allocated target.  Pending
+         * maps are empty, ~HPiSCSIDextTarget frees targetLock. */
+        delete t;
+        return kIOReturnExclusiveAccess;
+    }
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget — installed target %u, "
+           "dispatching UserCreateTargetForID on auxiliary queue", a->targetId);
+
+    /*
+     * Dispatch UserCreateTargetForID on the auxiliary queue (avoids
+     * Default Queue deadlock — see WWDC 2020 10210).  If the
+     * framework call fails we roll back: state→Draining, slot clear,
+     * UC's ownedTarget cleared, target deleted.
+     *
+     * RETAIN DISCIPLINE for the captured pointers:
+     *   - capturedClient gets a paired retain()/release() across
+     *     DispatchAsync.  Without this, the UC could be freed by
+     *     IOKit refcount drop between dispatch and block execution,
+     *     and the rollback would dereference a freed UC.
+     *   - capturedTarget is a target that's currently installed in
+     *     the VHBA's slot AND has uc=client.  A racing userRemoveTarget
+     *     can transition state→Draining and tear it down.  We protect
+     *     against that with a "claim ownership of teardown" check
+     *     inside the block — only the path that successfully flips
+     *     state Started→Draining via CAS owns the destruction.  The
+     *     other paths (concurrent userRemoveTarget, UC::free) check
+     *     the same state and skip.
+     */
+    uint32_t capturedTargetId = a->targetId;
+    HPiSCSIDextUserClient *capturedClient = client;
+    HPiSCSIDextTarget *capturedTarget = t;
+    capturedClient->retain();   /* paired with release at end of block */
+
+    ivars->auxiliaryQueue->DispatchAsync(^{
+        kern_return_t createRet = UserCreateTargetForID(capturedTargetId, nullptr);
+        if (createRet != kIOReturnSuccess) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget [aux queue] — "
+                   "UserCreateTargetForID(%u) FAILED: 0x%x — rolling back",
+                   capturedTargetId, createRet);
+
+            /* Claim teardown ownership: CAS state Started→Draining.
+             * If the CAS fails, somebody else (userRemoveTarget or
+             * UC::free) is already tearing this target down — skip
+             * the rollback entirely, including the slot clear and
+             * the delete, to avoid double-tearing-down. */
+            uint32_t expected = HPiSCSIDextTargetState_Started;
+            const bool claimed = capturedTarget->state.compare_exchange_strong(
+                expected,
+                HPiSCSIDextTargetState_Draining,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire);
+
+            if (claimed) {
+                while (capturedTarget->refCnt.load(std::memory_order_acquire) > 0) {
+                    IOSleep(1);
+                }
+
+                {
+                    /* No lock — workQueue serialises this state. */
+                    if (ivars->targets[capturedTargetId] == capturedTarget) {
+                        ivars->targets[capturedTargetId] = nullptr;
+                    }
+                }
+                capturedClient->setOwnedTarget(nullptr);
+                capturedTarget->state.store(HPiSCSIDextTargetState_Stopped,
+                                             std::memory_order_release);
+                /* Rollback path: undo the targetCount++ from the
+                 * synchronous install above. */
+                ivars->stats.targetCount.fetch_sub(1, std::memory_order_relaxed);
+                delete capturedTarget;
+            } else {
+                os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget [aux queue] — "
+                       "rollback skipped: target %u already torn down by "
+                       "concurrent path", capturedTargetId);
+            }
+        }
+        capturedClient->release();   /* paired with retain before dispatch */
+    });
+
+    return kIOReturnSuccess;
+}
+
+kern_return_t
+HPiSCSIDextVHBA::userRemoveTarget(uint32_t targetId,
+                                   HPiSCSIDextUserClient * client)
+{
+    if (!ivars || targetId >= kHPiSCSIDextMaxTargets) {
+        return kIOReturnBadArgument;
+    }
+
+    /*
+     * Step 1 (under hbaLock): find the target in the slot, validate
+     * ownership, CAS state Started→Draining to claim teardown.
+     *
+     * The CAS-claim coordinates with UC::free's emergency teardown
+     * path (architecture-review fix #6): only ONE path can flip
+     * Started→Draining successfully; the loser observes
+     * state!=Started and aborts its teardown.  After this point, no
+     * new targetTryRetain can succeed (the CAS loop sees state!=Started
+     * and returns nullptr), so the in-flight count can only decrease.
+     */
+    HPiSCSIDextTarget *t = nullptr;
+    {
+        /* No lock — workQueue serialises this state. */
+        t = ivars->targets[targetId];
+        if (!t) {
+            return kIOReturnNotFound;
+        }
+        if (t->uc != client) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "userRemoveTarget — FAILED: client %p does "
+                   "not own target %u (owner=%p)", client, targetId, t->uc);
+            return kIOReturnNotPermitted;
+        }
+        uint32_t expected = HPiSCSIDextTargetState_Started;
+        const bool claimed = t->state.compare_exchange_strong(
+            expected,
+            HPiSCSIDextTargetState_Draining,
+            std::memory_order_acq_rel,
+            std::memory_order_acquire);
+        if (!claimed) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "userRemoveTarget — target %u already "
+                   "draining/stopped (state=%u); concurrent path owns teardown",
+                   targetId, expected);
+            return kIOReturnNotFound;
+        }
+    }
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "userRemoveTarget — target %u state→Draining; "
+           "draining pending cmds", targetId);
+
+    /*
+     * Step 2 (lock-free w.r.t. hbaLock; uses target->targetLock
+     * internally): drain pending SCSI + mgmt cmds.  After drain
+     * returns, the maps are empty.  drainPendingTasks is idempotent:
+     * even if a stray completion races in afterwards, the map find
+     * returns end() and the completion is silently dropped.
+     */
+    if (client) {
+        client->drainPendingTasks();
+    }
+
+    /*
+     * Step 3: wait for in-flight references (held by concurrent
+     * UserProcessParallelTask paths or task-mgmt entry points) to
+     * drop to 0.  Brief poll — those paths are short.
+     *
+     * Note this is NOT a busy-wait-as-signal; it's a quiesce wait
+     * after the state transition has guaranteed no new references
+     * can be granted.  The expected wait time is sub-millisecond.
+     */
+    while (t->refCnt.load(std::memory_order_acquire) > 0) {
+        IOSleep(1);
+    }
+
+    /*
+     * Step 4 (under hbaLock): clear the slot.  After this no new
+     * UserProcessParallelTask can find the target.
+     */
+    {
+        /* No lock — workQueue serialises this state. */
+        if (ivars->targets[targetId] == t) {
+            ivars->targets[targetId] = nullptr;
+        }
+    }
+
+    /*
+     * Step 5: clear UC's ownedTarget pointer.  UC must not retain a
+     * pointer to a target we're about to delete.
+     */
+    if (client) {
+        client->setOwnedTarget(nullptr);
+    }
+
+    /*
+     * Step 6: state→Stopped and delete.  At this point:
+     *   - state is Draining (no new targetTryRetain), about to be Stopped;
+     *   - refCnt is 0 (all in-flight referencers released);
+     *   - slot is cleared (no new lookups);
+     *   - UC's ownedTarget is cleared (UC dropped its pointer).
+     * So we own t exclusively and can delete safely.
+     */
+    t->state.store(HPiSCSIDextTargetState_Stopped, std::memory_order_release);
+    ivars->stats.targetCount.fetch_sub(1, std::memory_order_relaxed);
+    delete t;
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "userRemoveTarget — target %u destroyed; "
+           "dispatching UserDestroyTargetForID on auxiliary queue", targetId);
+
+    uint32_t capturedId = targetId;
+    ivars->auxiliaryQueue->DispatchAsync(^{
+        UserDestroyTargetForID(capturedId);
+    });
+
+    return kIOReturnSuccess;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Task completion helpers                                            */
+/* ------------------------------------------------------------------ */
+
+IODispatchQueue *
+HPiSCSIDextVHBA::workQueueRef()
+{
+    /* Borrowed pointer to the IOService default queue captured by
+     * Start_Impl via CopyDispatchQueue.  Caller MUST NOT release —
+     * the +1 retain belongs to the VHBA and is dropped in free().
+     * Safe to use for the duration of any single UC method (UC
+     * lifetime is bounded by VHBA's). */
+    return ivars ? ivars->workQueue : nullptr;
+}
+
+IODispatchQueue *
+HPiSCSIDextVHBA::interruptQueueRef()
+{
+    /* Borrowed pointer.  See IIG comment for lifetime rules. */
+    return ivars ? ivars->interruptQueue : nullptr;
+}
+
+void
+HPiSCSIDextVHBA::completeParallelTask(OSAction * action,
+                                       SCSIUserParallelResponse resp,
+                                       uint32_t taskTag)
+{
+    completeParallelTaskAndRelease(action, resp, taskTag, nullptr);
+}
+
+void
+HPiSCSIDextVHBA::completeParallelTaskAndRelease(OSAction * action,
+                                                SCSIUserParallelResponse resp,
+                                                uint32_t taskTag,
+                                                IOBufferMemoryDescriptor *dataBufDesc)
+{
+    if (!action) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "completeParallelTask — FAILED: action is NULL");
+        if (dataBufDesc) {
+            dataBufDesc->release();
+        }
+        notifyTaskCompleted(taskTag);
+        return;
+    }
+
+    /*
+     * 2026-04-27 deadlock-avoidance fix.
+     *
+     * ParallelTaskCompletion(action, resp, SUPERDISPATCH) is a synchronous
+     * super-class call that hands control to the framework's binary glue
+     * (UserCompleteParallelTask, IOUserSCSIParallelInterfaceController.iig:766)
+     * → kernel-side CompleteSCSITask → CommandCompleted → upper SCSI layer.
+     * The upper layer can synchronously re-issue another SCSI command,
+     * landing as UserProcessParallelTask on our Default Queue.  If
+     * Default Queue is blocked on a lock that the queue currently
+     * running this method holds (e.g., an IOLock acquired during the
+     * task lifecycle), we deadlock: framework upcall waits for Default
+     * Queue, Default Queue waits for the lock, and this queue is
+     * parked inside ParallelTaskCompletion holding the lock.
+     *
+     * Mitigation: dispatch the actual ParallelTaskCompletion call onto
+     * the dedicated interruptQueue.  This is the third queue in the
+     * 3-queue model (HPiSCSIDextVHBA.iig:28-33: Default / Auxiliary /
+     * Interrupt) — Apple's documented home for completion handling.
+     * No DEXT-side lock is held while running on interruptQueue, so
+     * any framework upcall through SUPERDISPATCH can find Default
+     * Queue idle and proceed without deadlock.
+     *
+     * The double-async hop is:
+     *   ringQueue → completionQueue (UC) → interruptQueue (VHBA) → ParallelTaskCompletion
+     *
+     * Stats accounting moved into the dispatched lambda so it counts
+     * the actual delivered completion, not the dispatch.
+     */
+    if (!ivars || !ivars->interruptQueue) {
+        /* Fallback: queues weren't created (init path failed).  Run
+         * inline rather than leak the action retain.  Pre-2026-04-27
+         * behaviour. */
+        ParallelTaskCompletion(action, resp, SUPERDISPATCH);
+        action->release();
+        if (dataBufDesc) {
+            dataBufDesc->release();
+        }
+        if (ivars) {
+            ivars->stats.scsiCompleted.fetch_add(1, std::memory_order_relaxed);
+        }
+        notifyTaskCompleted(taskTag);
+        return;
+    }
+
+    HPiSCSIDextVHBA *capturedHba          = this;
+    OSAction        *capturedAction       = action;
+    SCSIUserParallelResponse capturedResp = resp;
+    uint32_t capturedTaskTag              = taskTag;
+    IOBufferMemoryDescriptor *capturedDataBufDesc = dataBufDesc;
+    /*
+     * Resolve `&super::_Dispatch` HERE in the member-function scope
+     * where `super` is a valid typedef, then capture into the block.
+     * Inside an ObjC block the `super::` qualifier may or may not
+     * resolve depending on compiler — capturing the resolved value
+     * sidesteps the question.  Same pattern as the static
+     * failParallelTask helper above.
+     */
+    OSDispatchMethod capturedSuperDispatch = SUPERDISPATCH;
+
+    ivars->interruptQueue->DispatchAsync(^{
+        capturedHba->ParallelTaskCompletion(capturedAction,
+                                            capturedResp,
+                                            capturedSuperDispatch);
+        capturedAction->release();
+        if (capturedDataBufDesc) {
+            capturedDataBufDesc->release();
+        }
+        if (capturedHba->ivars) {
+            capturedHba->ivars->stats.scsiCompleted.fetch_add(1, std::memory_order_relaxed);
+        }
+        capturedHba->notifyTaskCompleted(capturedTaskTag);
+    });
+}
+
+/* ------------------------------------------------------------------ */
+/*  detachOrphanedTarget — emergency slot clear from UC::free()         */
+/* ------------------------------------------------------------------ */
+
+void
+HPiSCSIDextVHBA::detachOrphanedTarget(HPiSCSIDextTarget *t)
+{
+    if (!ivars || !t) return;
+
+    /* Clear the slot if it currently points at this target.  Other
+     * slots may legitimately be different targets owned by other
+     * UCs, so we don't blindly nuke the array. */
+    /* No lock — workQueue serialises this state. */
+    if (t->targetId < kHPiSCSIDextMaxTargets
+        && ivars->targets[t->targetId] == t) {
+        ivars->targets[t->targetId] = nullptr;
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "detachOrphanedTarget — cleared slot %u",
+               t->targetId);
+    }
+}
+
+/*
+ * copyReadDataToScsiBuffer was the pre-zero-copy READ completion path:
+ * it CreateMapping'd the framework IOMD into the DEXT and memcpy'd the
+ * iSCSI Data-In segment into it.  Removed in v2.8.0 — RULE 1 zero-copy
+ * makes this path unreachable.  The user-space iSCSI session now
+ * recv()s Data-In bytes directly into the bridge slotWritePtr mapping
+ * (see IscsiConnection::setDataInTargetCallback wiring); the DEXT only
+ * signals task completion via ParallelTaskCompletion.  No DEXT-side
+ * memcpy of READ payload remains in any code path.  The function and
+ * its IIG declaration were deleted so dead code cannot be mistaken for
+ * a RULE 1 violation by future audits.
+ */

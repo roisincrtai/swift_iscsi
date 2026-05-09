@@ -1,0 +1,103 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 25,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "default",
+            "displayName": "Default (macOS)",
+            "description": "Default preset — macOS with Xcode generator, SwiftUI + C++ core",
+            "hidden": false,
+            "inherits": "macos"
+        },
+        {
+            "name": "macos",
+            "displayName": "macOS (Xcode)",
+            "description": "macOS app bundle with SwiftUI + C++ core (requires Xcode 15+)",
+            "generator": "Xcode",
+            "binaryDir": "${sourceDir}/build/artifacts",
+            "cacheVariables": {
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
+                "CMAKE_OSX_ARCHITECTURES": "arm64"
+            }
+        },
+        {
+            "name": "macos-debug",
+            "displayName": "macOS Debug (Xcode)",
+            "description": "macOS debug build with Xcode",
+            "inherits": "macos",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "linux",
+            "displayName": "Linux (Makefiles)",
+            "description": "Linux headless C++ server (no SwiftUI)",
+            "generator": "Unix Makefiles",
+            "binaryDir": "${sourceDir}/build/artifacts",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "linux-debug",
+            "displayName": "Linux Debug",
+            "description": "Linux debug build",
+            "inherits": "linux",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "windows",
+            "displayName": "Windows (Visual Studio 2022)",
+            "description": "Windows headless C++ server (no SwiftUI)",
+            "generator": "Visual Studio 17 2022",
+            "binaryDir": "${sourceDir}/build/artifacts",
+            "architecture": {
+                "value": "x64",
+                "strategy": "set"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "default",
+            "displayName": "Default Build (macOS Release)",
+            "configurePreset": "default",
+            "configuration": "Release"
+        },
+        {
+            "name": "macos",
+            "displayName": "macOS Release",
+            "configurePreset": "macos",
+            "configuration": "Release"
+        },
+        {
+            "name": "macos-debug",
+            "displayName": "macOS Debug",
+            "configurePreset": "macos-debug",
+            "configuration": "Debug"
+        },
+        {
+            "name": "linux",
+            "displayName": "Linux Release",
+            "configurePreset": "linux"
+        },
+        {
+            "name": "linux-debug",
+            "displayName": "Linux Debug",
+            "configurePreset": "linux-debug"
+        },
+        {
+            "name": "windows",
+            "displayName": "Windows Release",
+            "configurePreset": "windows",
+            "configuration": "Release"
+        }
+    ]
+}
