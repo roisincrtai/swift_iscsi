@@ -19,7 +19,10 @@ namespace {
 constexpr const char* kDriverServiceName = "HPiSCSIDextVHBA";
 
 char kIpcQueueKey;
-char kTaskCallbackQueueKey;
+/* kTaskCallbackQueueKey removed 2026-05-09: m_taskCallbackQueue
+ * was deleted; callbacks now run inline on m_ipcQueue (the queue
+ * IONotificationPort delivers onto), and unsafe failure paths
+ * route to m_cleanupQueue. */
 char kCleanupQueueKey;
 
 void copyPadded(char* dst, size_t dstLen, const std::string& src) {
@@ -110,7 +113,6 @@ DextBridge::DextBridge()
       m_ioNotifyPort(nullptr),
       m_taskMgmtNotifyPort(nullptr),
       m_ipcQueue(nullptr),
-      m_taskCallbackQueue(nullptr),
       m_cleanupQueue(nullptr),
       m_ioRingEntryCount(0),
       m_taskMgmtRingEntryCount(0) {
@@ -253,20 +255,12 @@ bool DextBridge::setupNotificationPorts() {
             return false;
         }
     }
-    if (!m_taskCallbackQueue) {
-        m_taskCallbackQueue = dispatch_queue_create("com.hpiscsi.bridge.tasks",
-                                                    DISPATCH_QUEUE_SERIAL);
-        if (m_taskCallbackQueue) {
-            dispatch_queue_set_specific(m_taskCallbackQueue,
-                                        &kTaskCallbackQueueKey,
-                                        &kTaskCallbackQueueKey,
-                                        nullptr);
-        } else {
-            IscsiLogger::instance()->error("BRIDGE",
-                "dispatch_queue_create(tasks) returned null");
-            return false;
-        }
-    }
+    /* m_taskCallbackQueue removed 2026-05-09 (single-thread
+     * refactor): the upper-iSCSI-layer callback path runs inline
+     * on m_ipcQueue (it just pushes into the iSCSI session's
+     * m_cmdLowQueue and returns).  Failure paths that call
+     * completeScsiCmd are routed to m_cleanupQueue to avoid
+     * deadlocking m_ipcQueue against onCompletionDrained. */
     if (!m_cleanupQueue) {
         m_cleanupQueue = dispatch_queue_create("com.hpiscsi.bridge.cleanup",
                                                DISPATCH_QUEUE_SERIAL);
@@ -306,7 +300,7 @@ bool DextBridge::setupNotificationPorts() {
             return false;
         }
     }
-    return m_ipcQueue && m_taskCallbackQueue && m_cleanupQueue
+    return m_ipcQueue && m_cleanupQueue
         && m_ioNotifyPort && m_taskMgmtNotifyPort;
 }
 
@@ -339,13 +333,7 @@ void DextBridge::teardownNotificationPorts() {
         dispatch_release(m_ipcQueue);
         m_ipcQueue = nullptr;
     }
-    if (m_taskCallbackQueue) {
-        if (dispatch_get_specific(&kTaskCallbackQueueKey) != &kTaskCallbackQueueKey) {
-            dispatch_sync(m_taskCallbackQueue, ^{});
-        }
-        dispatch_release(m_taskCallbackQueue);
-        m_taskCallbackQueue = nullptr;
-    }
+    /* m_taskCallbackQueue removed 2026-05-09 (single-thread refactor). */
     if (m_cleanupQueue) {
         if (dispatch_get_specific(&kCleanupQueueKey) != &kCleanupQueueKey) {
             dispatch_sync(m_cleanupQueue, ^{});
@@ -452,47 +440,56 @@ void DextBridge::dispatchTaskRequest(const DextTaskRequest& task,
         return;
     }
 
-    dispatch_queue_t queue = m_taskCallbackQueue;
-    auto* cbCopy = queue
-        ? new (std::nothrow) TaskRequestedCallback(callback)
-        : nullptr;
-    auto* taskCopy = queue
-        ? new (std::nothrow) DextTaskRequest(task)
-        : nullptr;
-
-    if (queue && cbCopy && taskCopy) {
-        dispatch_async(queue, ^{
-            try {
-                (*cbCopy)(*taskCopy);
-            } catch (const std::exception& ex) {
-                this->emitError(std::string("DEXT task callback exception: ") + ex.what());
-                (void)this->completeScsiCmd(taskCopy->taskTag,
-                                            kHPiSCSIDextTaskFailed,
-                                            {},
-                                            0);
-            } catch (...) {
-                this->emitError("DEXT task callback threw an exception");
-                (void)this->completeScsiCmd(taskCopy->taskTag,
-                                            kHPiSCSIDextTaskFailed,
-                                            {},
-                                            0);
-            }
-            delete taskCopy;
-            delete cbCopy;
-        });
-        return;
-    }
-
-    delete taskCopy;
-    delete cbCopy;
+    /*
+     * 2026-05-09 single-thread refactor: removed the dispatch_async hop
+     * via m_taskCallbackQueue.  The callback path is:
+     *
+     *   onDextTaskRequested -> postTaskToCmd
+     *
+     * postTaskToCmd is a non-blocking push under m_cmdMutex into
+     * m_cmdLowQueue and returns immediately; the actual TCP send
+     * runs on the iSCSI session's per-target m_cmdThread, which is
+     * a separate worker.  Calling the callback inline on the queue
+     * we are already on (m_ipcQueue, set by IONotificationPortSet
+     * DispatchQueue) is therefore safe AND saves one queue hop per
+     * SCSI cmd.
+     *
+     * Deadlock guard: if the callback throws, the catch block calls
+     * completeScsiCmd which can block on m_completionProducerCv when
+     * the completion ring is full.  The wake (onCompletionDrained)
+     * arrives on m_ipcQueue, so blocking on m_ipcQueue waiting for
+     * the wake would deadlock.  Route the exception-path
+     * completeScsiCmd onto m_cleanupQueue (separate from m_ipcQueue)
+     * to avoid that.
+     */
     try {
         callback(task);
     } catch (const std::exception& ex) {
         emitError(std::string("DEXT task callback exception: ") + ex.what());
-        (void)completeScsiCmd(task.taskTag, kHPiSCSIDextTaskFailed, {}, 0);
+        const uint32_t failedTag = task.taskTag;
+        if (m_cleanupQueue) {
+            dispatch_async(m_cleanupQueue, ^{
+                (void)this->completeScsiCmd(failedTag,
+                                            kHPiSCSIDextTaskFailed,
+                                            {},
+                                            0);
+            });
+        } else {
+            (void)completeScsiCmd(failedTag, kHPiSCSIDextTaskFailed, {}, 0);
+        }
     } catch (...) {
         emitError("DEXT task callback threw an exception");
-        (void)completeScsiCmd(task.taskTag, kHPiSCSIDextTaskFailed, {}, 0);
+        const uint32_t failedTag = task.taskTag;
+        if (m_cleanupQueue) {
+            dispatch_async(m_cleanupQueue, ^{
+                (void)this->completeScsiCmd(failedTag,
+                                            kHPiSCSIDextTaskFailed,
+                                            {},
+                                            0);
+            });
+        } else {
+            (void)completeScsiCmd(failedTag, kHPiSCSIDextTaskFailed, {}, 0);
+        }
     }
 }
 
@@ -502,31 +499,13 @@ void DextBridge::dispatchTaskMgmtRequest(const DextTaskMgmtRequest& task,
         return;
     }
 
-    dispatch_queue_t queue = m_taskCallbackQueue;
-    auto* cbCopy = queue
-        ? new (std::nothrow) TaskMgmtRequestedCallback(callback)
-        : nullptr;
-    auto* taskCopy = queue
-        ? new (std::nothrow) DextTaskMgmtRequest(task)
-        : nullptr;
-
-    if (queue && cbCopy && taskCopy) {
-        dispatch_async(queue, ^{
-            try {
-                (*cbCopy)(*taskCopy);
-            } catch (const std::exception& ex) {
-                this->emitError(std::string("DEXT task mgmt callback exception: ") + ex.what());
-            } catch (...) {
-                this->emitError("DEXT task mgmt callback threw an exception");
-            }
-            delete taskCopy;
-            delete cbCopy;
-        });
-        return;
-    }
-
-    delete taskCopy;
-    delete cbCopy;
+    /*
+     * 2026-05-09 single-thread refactor: removed the dispatch_async hop
+     * via m_taskCallbackQueue.  Mgmt callback path mirrors the SCSI
+     * task path — it just queues into the iSCSI session and returns.
+     * No completion-ring write on exception, so no deadlock guard is
+     * required for this variant.
+     */
     try {
         callback(task);
     } catch (const std::exception& ex) {
@@ -541,9 +520,17 @@ void DextBridge::dispatchFailedTaskCompletion(uint32_t taskTag,
     if (taskTag == 0) {
         return;
     }
-    dispatch_queue_t queue = m_taskCallbackQueue;
-    if (queue) {
-        dispatch_async(queue, ^{
+    /*
+     * 2026-05-09 single-thread refactor: route to m_cleanupQueue
+     * (was m_taskCallbackQueue before the refactor).  We must NOT
+     * inline this on m_ipcQueue because completeScsiCmd writes to
+     * the completion ring and can block on m_completionProducerCv
+     * when the ring is full; the wake (onCompletionDrained) arrives
+     * on m_ipcQueue, so blocking on m_ipcQueue would deadlock.
+     * m_cleanupQueue is a separate serial libdispatch queue.
+     */
+    if (m_cleanupQueue) {
+        dispatch_async(m_cleanupQueue, ^{
             (void)this->completeScsiCmd(taskTag, scsiStatus, {}, 0);
         });
         return;
@@ -662,11 +649,19 @@ void DextBridge::onIoTaskAsyncDecoded(IOReturn result,
      *      the same m_cmdMutex.  Producer/consumer atomicity on the
      *      session queue is therefore fully covered.
      *
-     * Run the callback on m_taskCallbackQueue, not m_ipcQueue.  Early
-     * mapping failures can synchronously enqueue a completion and wait
-     * for completion-drained; that wake also arrives on m_ipcQueue, so
-     * calling the upper layer inline here can self-deadlock when the
-     * completion ring is full.
+     * 2026-05-09 single-thread refactor: dispatchTaskRequest now runs
+     * the callback INLINE on m_ipcQueue (the queue we are already on,
+     * since IONotificationPort delivers here).  This is safe because
+     * the callback path is onDextTaskRequested -> postTaskToCmd, a
+     * non-blocking push into the iSCSI session's m_cmdLowQueue under
+     * its own mutex.  The callback returns immediately; the actual
+     * iSCSI work (CDB build, TCP send) runs on the session's
+     * per-target m_cmdThread.
+     *
+     * Deadlock guard preserved: dispatchTaskRequest's exception
+     * handler routes any synchronous completeScsiCmd onto
+     * m_cleanupQueue (separate from m_ipcQueue) so a full completion
+     * ring cannot deadlock m_ipcQueue against onCompletionDrained.
      */
     dispatchTaskRequest(task, std::move(callback));
 }
@@ -683,15 +678,15 @@ void DextBridge::onCompletionDrained(IOReturn result) {
 
 void DextBridge::onSubmissionWake(IOReturn result) {
     (void)result;
-    /* DEXT just enqueued onto the submission ring with
-     * drainerRunning==0.  Dispatch the drain on m_ipcQueue (serial)
-     * so we don't drain on the libdispatch worker that delivered
-     * this trampoline. */
-    if (m_ipcQueue) {
-        dispatch_async(m_ipcQueue, ^{
-            this->drainSubmissionRing();
-        });
-    }
+    /*
+     * 2026-05-09 single-thread refactor: this callback is delivered
+     * by IONotificationPort, which is wired to m_ipcQueue via
+     * IONotificationPortSetDispatchQueue.  We are therefore ALREADY
+     * running on m_ipcQueue when this fires, so the previous
+     * dispatch_async(m_ipcQueue, ^{ drainSubmissionRing(); }) was a
+     * no-op self-redispatch.  Call drainSubmissionRing directly.
+     */
+    drainSubmissionRing();
 }
 
 void DextBridge::onTaskCompletedAck(IOReturn result, uintptr_t taskTagScalar) {

@@ -322,9 +322,15 @@ private:
      */
     IONotificationPortRef m_ioNotifyPort;
     IONotificationPortRef m_taskMgmtNotifyPort;
-    dispatch_queue_t      m_ipcQueue;     /* serial; both ports share it */
-    dispatch_queue_t      m_taskCallbackQueue; /* serial; SCSI callbacks */
-    dispatch_queue_t      m_cleanupQueue;      /* serial; map/unmap cleanup */
+    dispatch_queue_t      m_ipcQueue;     /* serial; both notify ports
+                                            * share it; SCSI callback
+                                            * runs INLINE on this queue
+                                            * post-2026-05-09 single-
+                                            * thread refactor */
+    dispatch_queue_t      m_cleanupQueue; /* serial; map/unmap cleanup
+                                            * + deferred completeScsiCmd
+                                            * for failure paths (must
+                                            * not run on m_ipcQueue) */
 
     /*
      * Submission ring (DEXT → bridge) and completion ring (bridge →
