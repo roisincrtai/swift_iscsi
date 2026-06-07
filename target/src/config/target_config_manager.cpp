@@ -238,7 +238,7 @@ std::string TargetConfigManager::generateDefaultTargetIQN()
 
     std::string result = "iqn.";
     result += yearMonth;
-    result += ".com.hpiscsi:";
+    result += ".com.swiftiscsi:";
     result += uniqueName;
     return result;
 }

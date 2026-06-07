@@ -11,7 +11,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>iSCSI Virtual HBA Driver</string>
+	<string>Swift iSCSI VHBA Driver</string>
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
@@ -55,6 +55,6 @@
 		</dict>
 	</dict>
 	<key>OSBundleUsageDescription</key>
-	<string>HPiSCSI iSCSI Initiator VHBA driver</string>
+	<string>Swift iSCSI Initiator VHBA driver</string>
 </dict>
 </plist>

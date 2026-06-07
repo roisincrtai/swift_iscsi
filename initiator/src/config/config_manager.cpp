@@ -24,7 +24,7 @@ namespace {
 constexpr int kConfigVersion = 1;
 
 // On macOS under sandbox, CFFIXED_USER_HOME is the app's container path
-// (e.g. ~/Library/Containers/com.hpiscsi.initiator/Data).  We use that
+// (e.g. ~/Library/Containers/com.swiftiscsi.initiator/Data).  We use that
 // so the config lands inside the sandbox's Documents subtree, which the
 // app always has POSIX access to.  Outside the sandbox the env var is
 // unset and we fall through to getpwuid / $HOME.
@@ -208,7 +208,7 @@ std::string ConfigManager::generateDefaultIQN() {
     iqn << "iqn."
         << (tm.tm_year + 1900)
         << '-' << (tm.tm_mon + 1)
-        << ".com.hpiscsi:"
+        << ".com.swiftiscsi:"
         << hostname;
     return iqn.str();
 }

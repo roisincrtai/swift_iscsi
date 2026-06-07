@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-# HPiSCSI Target Application
+# Swift iSCSI Target Application
 # - macOS: Swift UI + C++ core (use cmake -GXcode)
 # - Linux/Windows: C++ headless server (use cmake -G "Unix Makefiles" or cmake -G "Visual Studio 17 2022")
 
@@ -191,10 +191,11 @@ if(APPLE)
     # macOS app bundle + Swift/C++ interop
     set_target_properties(HPiSCSI-Target PROPERTIES
         MACOSX_BUNDLE TRUE
-        MACOSX_FRAMEWORK_IDENTIFIER "com.hpiscsi.target"
-        MACOSX_BUNDLE_EXECUTABLE_NAME "HPiSCSI-Target"
-        MACOSX_BUNDLE_GUI_IDENTIFIER "com.hpiscsi.target"
-        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.hpiscsi.target"
+        MACOSX_FRAMEWORK_IDENTIFIER "com.swiftiscsi.target"
+        OUTPUT_NAME "Swift iSCSI Target"
+        MACOSX_BUNDLE_EXECUTABLE_NAME "Swift iSCSI Target"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.swiftiscsi.target"
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.swiftiscsi.target"
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
         XCODE_ATTRIBUTE_MACOSX_DEPLOYMENT_TARGET "14.0"
         XCODE_ATTRIBUTE_SWIFT_VERSION "5.9"
@@ -260,10 +261,10 @@ set_target_properties(HPiSCSI-Target PROPERTIES
 
 if(APPLE)
     set(DEPLOY_DIR "${BUILD_OUTPUT_ROOT}/dist")
-    set(UNSIGNED_APP "${BUILD_OUTPUT_ROOT}/unsigned/HPiSCSI-Target.app")
-    set(UNSIGNED_BIN "${UNSIGNED_APP}/Contents/MacOS/HPiSCSI-Target")
-    set(SIGNED_APP "${DEPLOY_DIR}/HPiSCSI-Target.app")
-    set(DMG_OUTPUT "${DEPLOY_DIR}/HPiSCSI-Target-${PROJECT_VERSION}.dmg")
+    set(UNSIGNED_APP "${BUILD_OUTPUT_ROOT}/unsigned/Swift iSCSI Target.app")
+    set(UNSIGNED_BIN "${UNSIGNED_APP}/Contents/MacOS/Swift iSCSI Target")
+    set(SIGNED_APP "${DEPLOY_DIR}/Swift iSCSI Target.app")
+    set(DMG_OUTPUT "${DEPLOY_DIR}/Swift iSCSI Target-${PROJECT_VERSION}.dmg")
 
     set(MACDEPLOY_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/macos/macdeploy.sh")
     set(STRIP_SIGNATURE_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/macos/strip_signature.sh")
@@ -279,7 +280,7 @@ if(APPLE)
         COMMAND /bin/rm -rf "${UNSIGNED_APP}/Contents/_CodeSignature"
         COMMAND /bin/zsh "${MACDEPLOY_SCRIPT}"
             "${UNSIGNED_APP}" "${DEPLOY_DIR}" "${PROJECT_VERSION}" "${CODE_SIGN_IDENTITY}"
-        COMMENT "Signing HPiSCSI-Target.app → build/dist/"
+        COMMENT "Signing Swift iSCSI Target.app → build/dist/"
     )
 
     # --- dmg target (alias — macdeploy.sh always creates DMG) ---

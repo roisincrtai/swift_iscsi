@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-# HPiSCSI Initiator Application
+# Swift iSCSI Initiator Application
 # - macOS: SwiftUI app bundle + C++ core
 # - Linux/Windows: headless C++ entry point
 
@@ -133,10 +133,11 @@ if(APPLE)
     set_target_properties(HPiSCSI-Initiator PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_ICON_FILE "hpiscsi_initiator.icns"
-        MACOSX_FRAMEWORK_IDENTIFIER "com.hpiscsi.initiator"
-        MACOSX_BUNDLE_EXECUTABLE_NAME "HPiSCSI-Initiator"
-        MACOSX_BUNDLE_GUI_IDENTIFIER "com.hpiscsi.initiator"
-        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.hpiscsi.initiator"
+        MACOSX_FRAMEWORK_IDENTIFIER "com.swiftiscsi.initiator"
+        OUTPUT_NAME "Swift iSCSI Initiator"
+        MACOSX_BUNDLE_EXECUTABLE_NAME "Swift iSCSI Initiator"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.swiftiscsi.initiator"
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.swiftiscsi.initiator"
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
         XCODE_ATTRIBUTE_MACOSX_DEPLOYMENT_TARGET "14.0"
         XCODE_ATTRIBUTE_SWIFT_VERSION "5.9"
@@ -169,8 +170,8 @@ set_target_properties(HPiSCSI-Initiator PROPERTIES
 
 if(APPLE)
     set(DEPLOY_DIR "${BUILD_OUTPUT_ROOT}/dist")
-    set(UNSIGNED_APP "${BUILD_OUTPUT_ROOT}/unsigned/HPiSCSI-Initiator.app")
-    set(UNSIGNED_BIN "${UNSIGNED_APP}/Contents/MacOS/HPiSCSI-Initiator")
+    set(UNSIGNED_APP "${BUILD_OUTPUT_ROOT}/unsigned/Swift iSCSI Initiator.app")
+    set(UNSIGNED_BIN "${UNSIGNED_APP}/Contents/MacOS/Swift iSCSI Initiator")
     set(MACDEPLOY_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/macos/macdeploy.sh")
     set(STRIP_SIGNATURE_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/macos/strip_signature.sh")
 
@@ -182,7 +183,7 @@ if(APPLE)
         COMMAND /bin/rm -rf "${UNSIGNED_APP}/Contents/_CodeSignature"
         COMMAND /bin/zsh "${MACDEPLOY_SCRIPT}"
             "${UNSIGNED_APP}" "${DEPLOY_DIR}" "${PROJECT_VERSION}" "${CODE_SIGN_IDENTITY}"
-        COMMENT "Signing HPiSCSI-Initiator.app -> build/dist/"
+        COMMENT "Signing Swift iSCSI Initiator.app -> build/dist/"
     )
 
     add_custom_target(deploy-initiator DEPENDS sign-initiator)

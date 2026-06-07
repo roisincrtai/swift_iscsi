@@ -242,7 +242,7 @@ bool DextBridge::setupNotificationPorts() {
      * relies on (no extra mutex needed for IPC dispatch state).
      */
     if (!m_ipcQueue) {
-        m_ipcQueue = dispatch_queue_create("com.hpiscsi.bridge.ipc",
+        m_ipcQueue = dispatch_queue_create("com.swiftiscsi.bridge.ipc",
                                            DISPATCH_QUEUE_SERIAL);
         if (m_ipcQueue) {
             dispatch_queue_set_specific(m_ipcQueue,
@@ -262,7 +262,7 @@ bool DextBridge::setupNotificationPorts() {
      * completeScsiCmd are routed to m_cleanupQueue to avoid
      * deadlocking m_ipcQueue against onCompletionDrained. */
     if (!m_cleanupQueue) {
-        m_cleanupQueue = dispatch_queue_create("com.hpiscsi.bridge.cleanup",
+        m_cleanupQueue = dispatch_queue_create("com.swiftiscsi.bridge.cleanup",
                                                DISPATCH_QUEUE_SERIAL);
         if (m_cleanupQueue) {
             dispatch_queue_set_specific(m_cleanupQueue,

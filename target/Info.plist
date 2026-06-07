@@ -7,13 +7,13 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>HPiSCSI-Target</string>
+	<string>Swift iSCSI Target</string>
 	<key>CFBundleIconFile</key>
 	<string>hpiscsi_target.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.hpiscsi.target</string>
+	<string>com.swiftiscsi.target</string>
 	<key>CFBundleName</key>
-	<string>HPiSCSI Target</string>
+	<string>Swift iSCSI Target</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleSignature</key>
@@ -29,6 +29,6 @@
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>HPiSCSI Target needs local network access to serve iSCSI initiators.</string>
+	<string>Swift iSCSI Target needs local network access to serve iSCSI initiators.</string>
 </dict>
 </plist>

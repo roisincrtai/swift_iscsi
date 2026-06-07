@@ -24,7 +24,7 @@
 		BB0007 /* HPiSCSIDext.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = HPiSCSIDext.entitlements; sourceTree = "<group>"; };
 		BB0008 /* HPiSCSIDextInternal.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = HPiSCSIDextInternal.cpp; sourceTree = "<group>"; };
 		BB0009 /* HPiSCSIDextInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HPiSCSIDextInternal.h; sourceTree = "<group>"; };
-		BB9001 /* com.hpiscsi.initiator.dext.vhba.dext */ = {isa = PBXFileReference; explicitFileType = "wrapper.driver-extension"; includeInIndex = 0; path = com.hpiscsi.initiator.dext.vhba.dext; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB9001 /* com.swiftiscsi.initiator.dext.vhba.dext */ = {isa = PBXFileReference; explicitFileType = "wrapper.driver-extension"; includeInIndex = 0; path = com.swiftiscsi.initiator.dext.vhba.dext; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -55,7 +55,7 @@
 		CC0003 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				BB9001 /* com.hpiscsi.initiator.dext.vhba.dext */,
+				BB9001 /* com.swiftiscsi.initiator.dext.vhba.dext */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -75,7 +75,7 @@
 			);
 			name = HPiSCSIDext;
 			productName = HPiSCSIDext;
-			productReference = BB9001 /* com.hpiscsi.initiator.dext.vhba.dext */;
+			productReference = BB9001 /* com.swiftiscsi.initiator.dext.vhba.dext */;
 			productType = "com.apple.product-type.driver-extension";
 		};
 /* End PBXNativeTarget section */
@@ -243,7 +243,7 @@
 					"-framework",
 					SCSIControllerDriverKit,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.hpiscsi.initiator.dext.vhba;
+				PRODUCT_BUNDLE_IDENTIFIER = com.swiftiscsi.initiator.dext.vhba;
 				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
@@ -279,7 +279,7 @@
 					"-framework",
 					SCSIControllerDriverKit,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.hpiscsi.initiator.dext.vhba;
+				PRODUCT_BUNDLE_IDENTIFIER = com.swiftiscsi.initiator.dext.vhba;
 				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;

@@ -1,6 +1,6 @@
 #!/bin/zsh
 #
-# macdeploy.sh — Sign and create DMG for HPiSCSI app bundle
+# macdeploy.sh — Sign and create DMG for Swift iSCSI app bundle
 #
 # Called by CMake POST_BUILD or manually.
 # Mirrors Qt reference macdeploy.sh signing logic.
@@ -9,9 +9,9 @@
 #   ./scripts/macos/macdeploy.sh <unsigned_app> <deploy_dir> <version> [CODE_SIGN_IDENTITY]
 #
 # Example:
-#   ./scripts/macos/macdeploy.sh build/unsigned/HPiSCSI-Target.app build/dist 0.3.0
-#   ./scripts/macos/macdeploy.sh build/unsigned/HPiSCSI-Initiator.app build/dist 0.3.0
-#   ./scripts/macos/macdeploy.sh build/unsigned/HPiSCSI-Target.app build/dist 0.3.0 "Developer ID Application: You (TEAMID)"
+#   ./scripts/macos/macdeploy.sh "build/unsigned/Swift iSCSI Target.app" build/dist 0.3.0
+#   ./scripts/macos/macdeploy.sh "build/unsigned/Swift iSCSI Initiator.app" build/dist 0.3.0
+#   ./scripts/macos/macdeploy.sh "build/unsigned/Swift iSCSI Target.app" build/dist 0.3.0 "Developer ID Application: You (TEAMID)"
 #
 
 set -euo pipefail
@@ -83,9 +83,9 @@ find_initiator_dext() {
     )
 
     local -a preferred_names=(
-        "com.hpiscsi.initiator.dext.vhba.dext"
+        "com.swiftiscsi.initiator.dext.vhba.dext"
         "HPiSCSIDext.dext"
-        "com.hpiscsi.initiator.dext.vhba.systemextension"
+        "com.swiftiscsi.initiator.dext.vhba.systemextension"
         "HPiSCSIDext.systemextension"
     )
 
@@ -232,12 +232,12 @@ mkdir -p "$DEPLOY_DIR"
 rm -rf "$SIGNED_APP"
 cp -a "$UNSIGNED_APP" "$SIGNED_APP"
 
-if [[ "$APP_BASENAME" == "HPiSCSI-Initiator.app" ]]; then
+if [[ "$APP_BASENAME" == "Swift iSCSI Initiator.app" ]]; then
     info "  Embedding DriverKit extension into initiator bundle"
     embed_initiator_driver
 fi
 
-if [[ "$APP_BASENAME" == "HPiSCSI-Initiator.app" ]]; then
+if [[ "$APP_BASENAME" == "Swift iSCSI Initiator.app" ]]; then
     if [[ "$IDENTITY" == "-" ]]; then
         warn "  Mode: ad-hoc signing (no certificate found)"
     else

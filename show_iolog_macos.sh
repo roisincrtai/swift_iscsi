@@ -4,6 +4,7 @@ log stream --style compact --predicate \
   'subsystem == "com.apple.driverkit"
    OR subsystem == "com.apple.kernel"
    OR processImagePath CONTAINS "HPiSCSIDext"
+   OR processImagePath CONTAINS "com.swiftiscsi.initiator.dext.vhba"
    OR processImagePath CONTAINS "driverkitd"
    OR composedMessage CONTAINS "HPiSCSIDext"
    OR composedMessage CONTAINS "[BRIDGE]"'

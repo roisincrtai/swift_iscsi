@@ -145,7 +145,7 @@ struct CreateTargetSheet: View {
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
 
         let uniqueName = sanitizedHost.isEmpty ? "target-\(timestamp)" : "\(sanitizedHost)-\(timestamp)"
-        iqn = "iqn.\(yearMonth).com.hpiscsi:\(uniqueName)"
+        iqn = "iqn.\(yearMonth).com.swiftiscsi:\(uniqueName)"
     }
 }
 

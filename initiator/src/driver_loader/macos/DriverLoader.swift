@@ -49,7 +49,7 @@ private func detectDextBundleIdentifier() -> String {
         return "\(appBundleID).dext.vhba"
     }
 
-    return "com.hpiscsi.initiator.dext.vhba"
+    return "com.swiftiscsi.initiator.dext.vhba"
 }
 
 private func isDextLoadedService() -> Bool {
@@ -194,7 +194,7 @@ private func appBundleName() -> String {
     if !name.isEmpty {
         return name
     }
-    return "HPiSCSI-Initiator.app"
+    return "Swift iSCSI Initiator.app"
 }
 
 private func appContainsDext() -> Bool {
@@ -309,7 +309,7 @@ public enum AppRelocator {
             alert.messageText = "Move to Applications?"
             alert.informativeText =
                 """
-                HPiSCSI Initiator needs to be in /Applications to install the DriverKit extension (DEXT).
+                Swift iSCSI Initiator needs to be in /Applications to install the DriverKit extension (DEXT).
 
                 This is a macOS security requirement for system extensions.
                 """

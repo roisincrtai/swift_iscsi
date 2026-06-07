@@ -112,7 +112,7 @@ final class HPiSCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
     }
 
     func installMainMenu() {
-        let appName = "HPiSCSI Initiator"
+        let appName = "Swift iSCSI Initiator"
 
         let mainMenu = NSMenu(title: "MainMenu")
         let appMenuItem = NSMenuItem()
@@ -145,7 +145,7 @@ final class HPiSCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
 
         var options: [NSApplication.AboutPanelOptionKey: Any] = [
-            .applicationName: "HPiSCSI Initiator",
+            .applicationName: "Swift iSCSI Initiator",
             .applicationVersion: version,
             .version: build,
         ]
@@ -181,7 +181,7 @@ struct HPiSCSIInitiatorApp: App {
     @StateObject private var controller = MainWindowController()
 
     var body: some Scene {
-        Window("HPiSCSI Initiator v0.3.0", id: "main") {
+        Window("Swift iSCSI Initiator v0.3.0", id: "main") {
             ZStack {
                 MainWindowView()
                     .environmentObject(controller)

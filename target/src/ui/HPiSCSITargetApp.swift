@@ -50,7 +50,7 @@ final class HPiSCSIMenuController: NSObject, NSApplicationDelegate {
     }
 
     func installMinimalMainMenu() {
-        let appName = "HPiSCSI Target"
+        let appName = "Swift iSCSI Target"
 
         let mainMenu = NSMenu(title: "MainMenu")
         let appMenuItem = NSMenuItem()
@@ -84,7 +84,7 @@ final class HPiSCSIMenuController: NSObject, NSApplicationDelegate {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
 
         var options: [NSApplication.AboutPanelOptionKey: Any] = [
-            .applicationName: "HPiSCSI Target",
+            .applicationName: "Swift iSCSI Target",
             .applicationVersion: version,
             .version: build,
         ]
@@ -120,7 +120,7 @@ struct HPiSCSITargetApp: App {
     @StateObject private var viewModel = TargetViewModel()
 
     var body: some Scene {
-        Window("HPiSCSI Target v0.3.0", id: "main") {
+        Window("Swift iSCSI Target v0.3.0", id: "main") {
             ZStack {
                 ContentView()
                     .environmentObject(viewModel)

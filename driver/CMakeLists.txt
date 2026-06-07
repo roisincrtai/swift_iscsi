@@ -6,7 +6,7 @@ if(NOT APPLE)
     return()
 endif()
 
-set(HPISCSI_DEXT_BUNDLE_ID "com.hpiscsi.initiator.dext.vhba")
+set(HPISCSI_DEXT_BUNDLE_ID "com.swiftiscsi.initiator.dext.vhba")
 set(HPISCSI_DEXT_PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/macos/HPiSCSIDext.xcodeproj")
 set(HPISCSI_DEXT_PBXPROJ "${HPISCSI_DEXT_PROJECT}/project.pbxproj")
 

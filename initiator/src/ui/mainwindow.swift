@@ -568,7 +568,7 @@ final class MainWindowController: ObservableObject {
     }
 
     private let runtime: UnsafeMutableRawPointer?
-    private let runtimeQueue = DispatchQueue(label: "com.hpiscsi.initiator.runtime")
+    private let runtimeQueue = DispatchQueue(label: "com.swiftiscsi.initiator.runtime")
     private let dextLoader = DextLoader()
     private var refreshTimer: Timer?
     private var previousSample: AggregateSample?

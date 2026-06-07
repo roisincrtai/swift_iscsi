@@ -556,7 +556,7 @@ HPiSCSIDextUserClient::Start_Impl(IOService * provider)
      * See HPiSCSIDextInternal.h "No locks — single-work-queue
      * serialisation". */
     ret = IODispatchQueue::Create(
-        "com.hpiscsi.dext.userclient.aux",
+        "com.swiftiscsi.dext.userclient.aux",
         0, 0, &ivars->auxQueue);
     if (ret != kIOReturnSuccess || !ivars->auxQueue) {
         os_log(OS_LOG_DEFAULT, LOG_PREFIX "Start_Impl — aux queue alloc FAILED: 0x%x", ret);

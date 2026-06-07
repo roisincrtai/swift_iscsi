@@ -1,6 +1,6 @@
 // platform_paths.h — Cross-platform path helpers
 // On macOS with sandbox ON, NSHomeDirectory() returns the container path
-// (e.g. ~/Library/Containers/com.hpiscsi.target/Data), and this is automatic.
+// (e.g. ~/Library/Containers/com.swiftiscsi.target/Data), and this is automatic.
 // On macOS with sandbox OFF, it returns the real home directory.
 // On Linux, uses getpwuid(getuid())->pw_dir.
 // On Windows, uses USERPROFILE environment variable or SHGetKnownFolderPath.

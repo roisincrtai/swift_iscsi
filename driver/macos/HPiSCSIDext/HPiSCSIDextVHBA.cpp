@@ -698,7 +698,7 @@ HPiSCSIDextVHBA::UserInitializeController_Impl()
 
     kern_return_t ret;
 
-    ret = IODispatchQueue::Create("com.hpiscsi.dext.vhba.auxiliary",
+    ret = IODispatchQueue::Create("com.swiftiscsi.dext.vhba.auxiliary",
                                   0, 0, &ivars->auxiliaryQueue);
     if (ret != kIOReturnSuccess) {
         os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
@@ -713,7 +713,7 @@ HPiSCSIDextVHBA::UserInitializeController_Impl()
         return ret;
     }
 
-    ret = IODispatchQueue::Create("com.hpiscsi.dext.vhba.interrupt",
+    ret = IODispatchQueue::Create("com.swiftiscsi.dext.vhba.interrupt",
                                   0, 0, &ivars->interruptQueue);
     if (ret != kIOReturnSuccess) {
         os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
@@ -1597,20 +1597,53 @@ HPiSCSIDextVHBA::UserReportHBAConstraints_Impl(OSDictionary *constraints)
     }
 
     /*
-     * Single-segment contract per Apple Forum 805570 +
-     * IOStorageFamily/IORequest.cpp:88-122.  Locked-in values:
-     *   segByteCount = 128 KiB,  segCount = 1.
-     *   maxTransferSize = 1 MiB.
+     * Multi-segment contract (2026-06-07, fix-fshang).
+     *
+     * History: the 2026-04-25 "single-segment contract" (segCount=1,
+     * segByteCount=128 KiB) cleared the 17 KiB rdisk cliff for
+     * user-space buffers, but raw dd/fio never exercised kernel UBC
+     * (filesystem cache) buffers.  Those are individually-faulted,
+     * physically-scattered pages: forcing segCount=1 makes the kernel
+     * manufacture contiguity for every buffered I/O, and under
+     * filesystem load (newfs + mount) macOS I/O wedges entirely at
+     * kernel level.
+     *
+     * New contract — page-granular scatter-gather:
+     *   segByteCount    = 16 KiB  (Apple Silicon kernel page; a
+     *                              segment never spans more than one
+     *                              page run, so NO physical contiguity
+     *                              is ever required of the buffer)
+     *   segCount        = 128     (128 × 16 KiB = 2 MiB)
+     *   maxByteCount    = 1 MiB   (per-request cap, unchanged — a
+     *                              1 MiB request needs ≤ 65 page
+     *                              segments even when misaligned,
+     *                              comfortably within 128)
+     *   maxTransferSize = 2 MiB   (UserGetDMASpecification; see below)
      * Forum 805570 Rule 2: maxTransferSize ≥ segCount × segByteCount
-     *   → 1 MiB ≥ 1 × 128 KiB  ✓
-     * See Readme.md "2026-04-25 (evening)" entry for the full rationale.
+     *   → 2 MiB ≥ 128 × 16 KiB = 2 MiB  ✓ (equality, Apple's own
+     *     pattern per IORequest.cpp:37-43).
+     *
+     * The relay data path is segmentation-agnostic: the bridge maps
+     * the per-task IOMD with IOConnectMapMemory64, which returns ONE
+     * virtually-contiguous range regardless of the buffer's physical
+     * layout, and the session layer bounds every transfer by the
+     * mapped slotSize (iscsi_session_context.cpp:1919/1990).  A
+     * defensive shorter-than-requested check in
+     * UserProcessParallelTask_Impl fails any truncated dext buffer
+     * loudly instead of transferring short data.
+     *
+     * NOTE on the retired claim: the previous in-code warning that
+     * "multi-segment loses data — the framework uses ONLY
+     * scatter-gather entry[0]" dated from 2026-04-24, the same day
+     * the zero-copy per-task buffers landed, and was observed against
+     * that immature copy path.  It is not substantiated against the
+     * current zero-copy path and is superseded by this contract.  If
+     * the closed framework ever does truncate, the
+     * GetLength < transferLength guard in UserProcessParallelTask
+     * reports it explicitly (log token: MULTISEG-TRUNCATION).
      */
-    const uint64_t kPerSegmentByteLimit = 128ULL * 1024ULL;
-    const uint64_t kMaxSegmentCount     = 1ULL;                     /* MUST remain 1 — when the framework
-                                                                       maps the BSD buffer into another
-                                                                       process it uses ONLY scatter-gather
-                                                                       entry[0] and ignores the rest.
-                                                                       Multi-segment loses data. */
+    const uint64_t kPerSegmentByteLimit = 16ULL * 1024ULL;
+    const uint64_t kMaxSegmentCount     = 128ULL;
     const uint64_t kSegAlignBytes       = 1ULL;                     /* 1-byte per-IOVA-segment alignment;
                                                                        virtual HBA over network does no
                                                                        hardware DMA, so any byte alignment
@@ -1753,7 +1786,11 @@ HPiSCSIDextVHBA::UserGetDMASpecification_Impl(
     uint8_t *numAddressBits,
     DMAOutputSegmentType *segmentType)
 {
-    if (maxTransferSize) *maxTransferSize = 1ULL * 1024ULL * 1024ULL;  /* 1 MiB */
+    if (maxTransferSize) *maxTransferSize = 2ULL * 1024ULL * 1024ULL;  /* 2 MiB — multi-segment contract
+                                                     (2026-06-07): must satisfy Forum 805570 Rule 2,
+                                                     maxTransferSize ≥ segCount × segByteCount
+                                                     = 128 × 16 KiB = 2 MiB.  Per-request size stays
+                                                     capped at 1 MiB by kIOMaximumByteCountRead/WriteKey. */
     if (alignment)       *alignment       = 1;    /* 2026-04-27: 64 → 1 byte; virtual HBA over network
                                                      does no hardware DMA, no alignment requirement. */
     if (numAddressBits)  *numAddressBits  = 64;   /* full 64-bit addressing */
@@ -1994,6 +2031,29 @@ HPiSCSIDextVHBA::UserProcessParallelTask_Impl(
              * branch if the framework's translation produces a
              * zero-length IOMD.
              */
+            dataBufDesc->release();
+            targetRelease(t);
+            failParallelTask(parallelRequest, response, completion, this, SUPERDISPATCH);
+            return kIOReturnSuccess;
+        }
+
+        /*
+         * Multi-segment contract guard (2026-06-07).  With segCount>1
+         * advertised, the closed kernel framework builds fDextDataBuffer
+         * from the task's DMA segment list.  If it ever materialises
+         * fewer bytes than fRequestedTransferCount (the historical
+         * "entry[0]-only" suspicion), transferring short data would
+         * corrupt the I/O.  Fail the task loudly instead — this log
+         * token is the on-hardware verdict on whether the framework
+         * truncates multi-segment buffers.
+         */
+        if (dataBufLen < transferLength) {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — REJECTED: "
+                   "MULTISEG-TRUNCATION dext buffer %llu B < requested %u B "
+                   "(target=%llu taskID=%llu cdb0=0x%02x dir=%u)",
+                   (unsigned long long)dataBufLen, transferLength,
+                   parallelRequest.fTargetID, parallelRequest.fControllerTaskIdentifier,
+                   parallelRequest.fCommandDescriptorBlock[0], dataDirection);
             dataBufDesc->release();
             targetRelease(t);
             failParallelTask(parallelRequest, response, completion, this, SUPERDISPATCH);
