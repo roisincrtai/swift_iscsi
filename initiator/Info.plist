@@ -9,7 +9,7 @@
     <key>CFBundleExecutable</key>
     <string>Swift iSCSI Initiator</string>
     <key>CFBundleIconFile</key>
-    <string>hpiscsi_initiator.icns</string>
+    <string>swiftiscsi_initiator.icns</string>
     <key>CFBundleIdentifier</key>
     <string>com.swiftiscsi.initiator</string>
     <key>CFBundleInfoDictionaryVersion</key>

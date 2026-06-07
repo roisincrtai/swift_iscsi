@@ -83,7 +83,7 @@ struct BonjourSidebarSubtree: View {
             if browser.targets.isEmpty {
                 Label(browser.statusMessage, systemImage: "ellipsis.circle")
                     .foregroundStyle(.secondary)
-                    .font(hpiscsiUnifiedListFont)
+                    .font(swiftiscsiUnifiedListFont)
             } else {
                 ForEach(visibleTargets) { t in
                     // Single-click selection + double-click Discover.
@@ -207,7 +207,7 @@ struct BonjourTargetDetailView: View {
                     }
                 }
             }
-            .font(hpiscsiUnifiedListFont)
+            .font(swiftiscsiUnifiedListFont)
             .formStyle(.grouped)
         } else {
             ContentUnavailableView(
@@ -256,7 +256,7 @@ struct BonjourOverviewView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                 }
-                .font(hpiscsiUnifiedListFont)
+                .font(swiftiscsiUnifiedListFont)
                 .padding(6)
             }
 
@@ -265,7 +265,7 @@ struct BonjourOverviewView: View {
                     Text(browser.isBrowsing ? "No _iscsi._tcp targets on the local network yet."
                                             : "Bonjour browsing is disabled.")
                         .foregroundStyle(.secondary)
-                        .font(hpiscsiUnifiedListFont)
+                        .font(swiftiscsiUnifiedListFont)
                         .padding(6)
                 } else {
                     Table(browser.targets, selection: $tableSelection) {

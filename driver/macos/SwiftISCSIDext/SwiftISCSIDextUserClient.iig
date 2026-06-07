@@ -1,7 +1,7 @@
 /*
- * HPiSCSIDextUserClient.iig
+ * SwiftISCSIDextUserClient.iig
  *
- * Per-client IOUserClient for the HPiSCSIDext HBA.
+ * Per-client IOUserClient for the SwiftISCSIDext HBA.
  *
  * Architecture (Option A — NullDriver-style, 2026-04-26 refactor):
  *
@@ -9,8 +9,8 @@
  *   UC's per-instance pending queues ARE the per-target queues.
  *
  *   Pending queues live in the UC ivars as:
- *       std::unordered_map<uint32_t, HPiSCSIDEXTVHBAPendingSCSICmd*>  m_pendingScsiCmds;
- *       std::unordered_map<uint32_t, HPiSCSIDEXTVHBAPendingMgmtCmd*>  m_pendingMgmtCmds;
+ *       std::unordered_map<uint32_t, SwiftISCSIDEXTVHBAPendingSCSICmd*>  m_pendingScsiCmds;
+ *       std::unordered_map<uint32_t, SwiftISCSIDEXTVHBAPendingMgmtCmd*>  m_pendingMgmtCmds;
  *
  *   Concurrency model (lock vs refcount):
  *     - The UC's queueLock (IOLock, DriverKit's sleeping mutex)
@@ -25,7 +25,7 @@
  *       pointer or a benign miss ("already processed; warn +
  *       ignore").  Pattern: lock → find → erase → unlock → use →
  *       delete.
- *     - HPiSCSIDextUserClient*, IOMemoryDescriptor*, and OSAction*
+ *     - SwiftISCSIDextUserClient*, IOMemoryDescriptor*, and OSAction*
  *       members of the cmd are touched by multiple systems (the
  *       SCSI framework, MIG context, bridge mapping process), so
  *       each gets a paired IOKit retain in the cmd ctor and release
@@ -51,17 +51,17 @@
  * iSCSI target the app connects to.
  */
 
-#ifndef HPiSCSIDextUserClient_iig
-#define HPiSCSIDextUserClient_iig
+#ifndef SwiftISCSIDextUserClient_iig
+#define SwiftISCSIDextUserClient_iig
 
 #include <Availability.h>
 #include <DriverKit/IOUserClient.iig>
 #include <DriverKit/IOBufferMemoryDescriptor.h>
 #include <DriverKit/IODispatchQueue.iig>
 
-class HPiSCSIDextVHBA;
+class SwiftISCSIDextVHBA;
 
-class HPiSCSIDextUserClient : public IOUserClient
+class SwiftISCSIDextUserClient : public IOUserClient
 {
 public:
 
@@ -95,7 +95,7 @@ public:
      *
      * Called by the HBA's UserProcessParallelTask when a task arrives
      * for a target owned by this client.  The implementation:
-     *   1. Allocates a fresh HPiSCSIDEXTVHBAPendingSCSICmd via `new`
+     *   1. Allocates a fresh SwiftISCSIDEXTVHBAPendingSCSICmd via `new`
      *      and emplaces it into m_pendingScsiCmds under queueLock
      *      (mutation guard only — the map is the sole owner of the
      *      raw pointer).
@@ -104,7 +104,7 @@ public:
      *      the cmd dtor releases all three when delete cmd runs
      *      (after erase from the map).
      *   3. Calls AsyncCompletion(ivars->ioTaskCallbackAction, ...)
-     *      packing the descriptor into kHPiSCSIDextTaskAsyncSlotCount
+     *      packing the descriptor into kSwiftISCSIDextTaskAsyncSlotCount
      *      uint64 scalars.
      *
      * Returns kIOReturnSuccess as soon as the cmd is queued + the
@@ -130,7 +130,7 @@ public:
 
     /*!
      * @brief Complete a task that the bridge has finished processing.
-     * Called from ExternalMethod(kHPiSCSIDextCompleteScsiCmd).
+     * Called from ExternalMethod(kSwiftISCSIDextCompleteScsiCmd).
      *
      * Pattern: lock queueLock; find by taskTag; erase from map;
      * unlock; complete via ParallelTaskCompletion lock-free; delete
@@ -142,7 +142,7 @@ public:
 
     /*!
      * @brief Complete a task management request.
-     * Called from ExternalMethod(kHPiSCSIDextCompleteTaskMgmt).
+     * Called from ExternalMethod(kSwiftISCSIDextCompleteTaskMgmt).
      */
     kern_return_t
     completeTaskMgmtFromApp(const void * completion, uint32_t compSize) LOCALONLY;
@@ -175,16 +175,16 @@ public:
     /*!
      * @brief Install or clear the UC's owned target pointer.
      *
-     * Called by HPiSCSIDextVHBA::userCreateTarget (with non-null t)
+     * Called by SwiftISCSIDextVHBA::userCreateTarget (with non-null t)
      * after the target struct is installed in the VHBA's targets[]
-     * slot.  Called again by HPiSCSIDextVHBA::userRemoveTarget (with
+     * slot.  Called again by SwiftISCSIDextVHBA::userRemoveTarget (with
      * nullptr) before the target is deleted, so the UC drops its
      * pointer to the about-to-be-freed struct.
      *
      * The mutation is guarded by the UC's ucLock.
      */
     void
-    setOwnedTarget(struct HPiSCSIDextTarget * t) LOCALONLY;
+    setOwnedTarget(struct SwiftISCSIDextTarget * t) LOCALONLY;
 
     /*!
      * @brief Read the UC's owned target pointer.
@@ -193,7 +193,7 @@ public:
      * be operating in a context where the UC's lifetime guarantees
      * the target exists.  No lock — workQueue serialises mutations.
      */
-    struct HPiSCSIDextTarget *
+    struct SwiftISCSIDextTarget *
     ownedTarget() LOCALONLY;
 
     /*!
@@ -203,7 +203,7 @@ public:
      * shell DispatchSyncs onto VHBA::workQueueRef(), then calls this
      * helper.  All ExternalMethod state mutation runs serialised on
      * workQueue, eliminating the need for ucLock / target locks.
-     * See HPiSCSIDextInternal.h "No locks — single-work-queue
+     * See SwiftISCSIDextInternal.h "No locks — single-work-queue
      * serialisation".
      */
     kern_return_t
@@ -225,4 +225,4 @@ public:
         IOMemoryDescriptor **       memory) LOCALONLY;
 };
 
-#endif /* HPiSCSIDextUserClient_iig */
+#endif /* SwiftISCSIDextUserClient_iig */

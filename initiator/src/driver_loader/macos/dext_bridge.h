@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "../../../../driver/macos/HPiSCSIDext/HPiSCSIDextSharedTypes.h"
+#include "../../../../driver/macos/SwiftISCSIDext/SwiftISCSIDextSharedTypes.h"
 
 struct DextTaskRequest {
     uint32_t taskTag = 0;
@@ -141,7 +141,7 @@ public:
 
     /*
      * Single read-only entry point for driver statistics.  The DEXT
-     * side fills `HPiSCSIDextVhbaStatsSnapshot` directly from atomic
+     * side fills `SwiftISCSIDextVhbaStatsSnapshot` directly from atomic
      * counters in vhba ivars (and the shared-memory ring headers) —
      * no locks, non-blocking reads end-to-end.
      *
@@ -150,7 +150,7 @@ public:
      * IPC selector fails.  Added 2026-04-27 for the Settings UI driver
      * stats section.
      */
-    bool getVhbaStats(HPiSCSIDextVhbaStatsSnapshot *out) const;
+    bool getVhbaStats(SwiftISCSIDextVhbaStatsSnapshot *out) const;
 
     /*
      * Internal — invoked from the static C-style trampoline when an
@@ -196,9 +196,9 @@ public:
     /*
      * Drain the DEXT → bridge submission ring on m_ipcQueue.
      * Sets drainerRunning=1 on entry, dequeues up to
-     * kHPiSCSIDextDrainBatchSize entries, hands each to
+     * kSwiftISCSIDextDrainBatchSize entries, hands each to
      * m_taskRequestedCallback.  Clears drainerRunning on exit;
-     * fires kHPiSCSIDextWakeSubmissionProducers (sync zero-payload
+     * fires kSwiftISCSIDextWakeSubmissionProducers (sync zero-payload
      * MIG to selector 14) IFF waitersWaiting was non-zero, to
      * wake DEXT-side producers parked on full-queue.
      * Re-dispatches itself if more work remains (epoch / head-tail
@@ -209,8 +209,8 @@ public:
 public:
     /*
      * Bridge state machine — uniform with the DEXT side
-     * (HPiSCSIDextVHBAState etc., see
-     * driver/macos/HPiSCSIDext/HPiSCSIDextInternal.h).  Three states:
+     * (SwiftISCSIDextVHBAState etc., see
+     * driver/macos/SwiftISCSIDext/SwiftISCSIDextInternal.h).  Three states:
      *
      *   Stopped  : not connected; connect can run
      *   Started  : connected; calls accepted
@@ -296,7 +296,7 @@ private:
 
     /*
      * Two notification ports — one per async-callback registration
-     * (kHPiSCSIDextRegisterIoTaskCallback / kHPiSCSIDextRegisterTaskMgmtCallback).
+     * (kSwiftISCSIDextRegisterIoTaskCallback / kSwiftISCSIDextRegisterTaskMgmtCallback).
      *
      * The bridge owns NO `std::thread`.  Each port is an
      * IONotificationPortRef wired to a DEDICATED SERIAL libdispatch
@@ -335,12 +335,12 @@ private:
     /*
      * Submission ring (DEXT → bridge) and completion ring (bridge →
      * DEXT) shared-memory views.  Each ring is allocated DEXT-side as
-     * an IOBufferMemoryDescriptor (see HPiSCSIDextVHBA::
+     * an IOBufferMemoryDescriptor (see SwiftISCSIDextVHBA::
      * allocateRingBuffers); the bridge maps it via IOConnectMapMemory64
-     * with memoryType = kHPiSCSIDextMemSubmissionRing /
-     * kHPiSCSIDextMemCompletionRing.
+     * with memoryType = kSwiftISCSIDextMemSubmissionRing /
+     * kSwiftISCSIDextMemCompletionRing.
      *
-     * Layout: HPiSCSIDextRingHeader at offset 0, entry array at
+     * Layout: SwiftISCSIDextRingHeader at offset 0, entry array at
      * offset header.headerBytes.
      *
      * Lifetime: mapped on connectToDriver, unmapped on
@@ -348,13 +348,13 @@ private:
      */
     mach_vm_address_t           m_submissionRingAddr      = 0;
     mach_vm_size_t              m_submissionRingSize      = 0;
-    HPiSCSIDextRingHeader      *m_submissionHdr           = nullptr;
-    HPiSCSIDextSubmissionEntry *m_submissionEntries       = nullptr;
+    SwiftISCSIDextRingHeader      *m_submissionHdr           = nullptr;
+    SwiftISCSIDextSubmissionEntry *m_submissionEntries       = nullptr;
 
     mach_vm_address_t           m_completionRingAddr      = 0;
     mach_vm_size_t              m_completionRingSize      = 0;
-    HPiSCSIDextRingHeader      *m_completionHdr           = nullptr;
-    HPiSCSIDextCompletionEntry *m_completionEntries       = nullptr;
+    SwiftISCSIDextRingHeader      *m_completionHdr           = nullptr;
+    SwiftISCSIDextCompletionEntry *m_completionEntries       = nullptr;
 
     /* Producer-side wait primitive for the completion ring (bridge is
      * the producer there).  Used when the ring is full at enqueue
@@ -503,8 +503,8 @@ private:
      * Map / unmap the two ring buffers (submission + completion).
      *
      * mapRingBuffers calls IOConnectMapMemory64 twice with the
-     * fixed memoryTypes kHPiSCSIDextMemSubmissionRing /
-     * kHPiSCSIDextMemCompletionRing.  The DEXT's
+     * fixed memoryTypes kSwiftISCSIDextMemSubmissionRing /
+     * kSwiftISCSIDextMemCompletionRing.  The DEXT's
      * CopyClientMemoryForType_Impl returns the matching IOMD.  After
      * mapping, m_submissionHdr / m_completionHdr point at the live
      * ring headers and the entry pointers are derived from

@@ -21,19 +21,19 @@ std::string getHomeDirectory();
 /// Returns the application config directory.
 /// Creates the directory if it does not exist.
 /// Result:
-/// - macOS: <home>/Documents/hpiscsi/config/
+/// - macOS: <home>/Documents/swiftiscsi/config/
 /// - Linux/Windows: platform-specific app config dir
 std::string getConfigDirectory();
 
 /// Returns the full path to the config file.
 /// Result:
-/// - macOS: <home>/Documents/hpiscsi/config/iscsi_target.json
+/// - macOS: <home>/Documents/swiftiscsi/config/iscsi_target.json
 /// - Linux/Windows: platform-specific config file path
 std::string getConfigFilePath();
 
 /// Returns the default virtual disk directory.
 /// Result:
-/// - macOS: <home>/Documents/hpiscsi/virtual_disk/
+/// - macOS: <home>/Documents/swiftiscsi/virtual_disk/
 /// - Linux/Windows: platform-specific default disk path
 std::string getDefaultDiskPath();
 

@@ -208,7 +208,7 @@ struct LogView: View {
     private func saveLog() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
-        panel.nameFieldStringValue = "hpiscsi_log_\(ISO8601DateFormatter().string(from: Date())).txt"
+        panel.nameFieldStringValue = "swiftiscsi_log_\(ISO8601DateFormatter().string(from: Date())).txt"
         panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
 
         if panel.runModal() == .OK, let url = panel.url {
@@ -247,7 +247,7 @@ struct LogEntryView: View {
     }
 
     private var logText: Text {
-        var result = Text(hpiscsiFormatProtocolLogTimeWithMilliseconds(entry.timestamp))
+        var result = Text(swiftiscsiFormatProtocolLogTimeWithMilliseconds(entry.timestamp))
             .foregroundColor(.secondary)
 
         result = result + Text(" [\(entry.level.rawValue)]")

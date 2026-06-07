@@ -11,7 +11,7 @@ import Darwin   // getpwuid / getuid — real login home inside sandbox
 //   - The entire app reads from AppConfig (ViewModel, bridge, etc.).
 //   - Any @Published property change auto-saves to disk (debounced).
 //
-// On-disk file (iscsi_target.json, located at ~/Documents/hpiscsi/config/)
+// On-disk file (iscsi_target.json, located at ~/Documents/swiftiscsi/config/)
 // is REAL nested JSON written with Foundation's JSONSerialization — the same
 // engine the C++ core uses via NSJSONSerialization in
 // target/src/config/target_config_manager_json.mm.  Both writers produce
@@ -38,12 +38,12 @@ let ISCSI_CONFIG_VERSION = 3
 // `FileManager.default.homeDirectoryForCurrentUser` return the **container
 // path** (~/Library/Containers/<bundle-id>/Data), not /Users/<user>.
 // With the `com.apple.security.files.documents.read-write` entitlement
-// (which HPiSCSI-Target ships with) the sandbox *does* grant access to the
+// (which SwiftISCSI-Target ships with) the sandbox *does* grant access to the
 // real /Users/<user>/Documents — but we still have to compute the path from
 // the real home, which `getpwuid(getuid())->pw_dir` returns even from inside
 // the container.  This is the same trick used by `platform::getHomeDirectory()`
 // in `shared/platform/macos/platform_paths.mm`, so the Swift UI and the C++
-// core resolve to the *same* `/Users/<user>/Documents/hpiscsi/…` and keep
+// core resolve to the *same* `/Users/<user>/Documents/swiftiscsi/…` and keep
 // writing to the *same* `iscsi_target.json`.
 //
 // Declared at file scope so every type in this file (AppConfig, ConfigFileIO,
@@ -75,15 +75,15 @@ class AppConfig: ObservableObject {
 
     // ── Config file path (matches C++ platform::getConfigFilePath()) ────────
     static var configFilePath: String {
-        return "\(realHomeDirectory)/Documents/hpiscsi/config/iscsi_target.json"
+        return "\(realHomeDirectory)/Documents/swiftiscsi/config/iscsi_target.json"
     }
 
     private static var defaultVirtualDiskPath: String {
-        return "\(realHomeDirectory)/Documents/hpiscsi/virtual_disk"
+        return "\(realHomeDirectory)/Documents/swiftiscsi/virtual_disk"
     }
 
     static var defaultLoggingPath: String {
-        return "\(realHomeDirectory)/Documents/hpiscsi/logs/run.log"
+        return "\(realHomeDirectory)/Documents/swiftiscsi/logs/run.log"
     }
 
     // ── Portal Config ───────────────────────────────────────────────────────
@@ -136,7 +136,7 @@ class AppConfig: ObservableObject {
     // Controls whether the target publishes each IQN as an _iscsi._tcp.local.
     // service instance.  Initiators can then discover targets by browsing
     // instead of typing addresses.  Mirrored into the C++ BonjourPublisher
-    // through the hpiscsi_runtime_set_bonjour_* bridge entry points and
+    // through the swiftiscsi_runtime_set_bonjour_* bridge entry points and
     // persisted as iscsi.bonjour.{enabled,servicePrefix} in the JSON file.
     @Published var bonjourEnabled: Bool = true
     @Published var bonjourServicePrefix: String = "iSCSI Target"
@@ -859,7 +859,7 @@ enum ConfigFileIO {
         // Uses the fileprivate `realHomeDirectory` declared near the top of
         // this file (sandbox-safe: getpwuid-based), so the path matches the
         // C++ side's `platform::getDefaultDiskPath()`.
-        return "\(realHomeDirectory)/Documents/hpiscsi/virtual_disk"
+        return "\(realHomeDirectory)/Documents/swiftiscsi/virtual_disk"
     }
 
     private static func boolValue(_ v: Any?, default def: Bool) -> Bool {

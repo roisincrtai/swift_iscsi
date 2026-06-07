@@ -1223,7 +1223,7 @@ void SessionContext::removeDextBridge() {
         }
     }
 
-    // disconnectFromDriver() sends kHPiSCSIDextClose to the DEXT, which
+    // disconnectFromDriver() sends kSwiftISCSIDextClose to the DEXT, which
     // triggers drainPendingTasks() in the kernel — completing all
     // remaining kernel-side pending tasks with failure.  This is the
     // safety net that guarantees no SCSI task hangs after disconnect.
@@ -1696,7 +1696,7 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
         // until disconnectFromDriver() runs, so completeScsiCmd() can
         // succeed and give upper layers an immediate failure rather than
         // waiting for drainPendingTasks() inside the DEXT's Close path.
-        const bool delivered = bridge->completeScsiCmd(taskTag, kHPiSCSIDextTaskFailed, {}, 0);
+        const bool delivered = bridge->completeScsiCmd(taskTag, kSwiftISCSIDextTaskFailed, {}, 0);
         if (delivered) {
             return;
         }
@@ -1774,7 +1774,7 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
         }
         if (bridge) {
             const bool delivered =
-                bridge->completeScsiCmd(request.taskTag, kHPiSCSIDextTaskFailed, {}, 0);
+                bridge->completeScsiCmd(request.taskTag, kSwiftISCSIDextTaskFailed, {}, 0);
             char buf[176];
             std::snprintf(buf, sizeof(buf),
                 "[DEXT] Task %u rejected during bridge removal — immediate fail-complete %s",
@@ -1823,8 +1823,8 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
             return;
         }
 
-        const bool isRead = request.dataDirection == kHPiSCSIDextDataRead;
-        const bool isWrite = request.dataDirection == kHPiSCSIDextDataWrite;
+        const bool isRead = request.dataDirection == kSwiftISCSIDextDataRead;
+        const bool isWrite = request.dataDirection == kSwiftISCSIDextDataWrite;
 
         // LUN validity is the target's decision, not ours.  IscsiSession encodes
         // the 64-bit LUN via SAM-2 (encodeLunSAM2) and the target responds with
@@ -2083,7 +2083,7 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
         };
 
         if (!m_session) {
-            if (!completeIfActive(kHPiSCSIDextTaskFailed, {}, 0)) {
+            if (!completeIfActive(kSwiftISCSIDextTaskFailed, {}, 0)) {
                 releaseTask();
             }
             return;
@@ -2219,37 +2219,37 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                             }
                         }
 
-                        uint8_t status = kHPiSCSIDextTaskFailed;
+                        uint8_t status = kSwiftISCSIDextTaskFailed;
                         if (result.response == 0) {
-                            if (result.status == kHPiSCSIDextTaskGood) {
-                                status = kHPiSCSIDextTaskGood;
-                            } else if (result.status == kHPiSCSIDextTaskCheckCondition) {
-                                status = kHPiSCSIDextTaskCheckCondition;
-                            } else if (result.status == kHPiSCSIDextTaskBusy) {
-                                status = kHPiSCSIDextTaskBusy;
+                            if (result.status == kSwiftISCSIDextTaskGood) {
+                                status = kSwiftISCSIDextTaskGood;
+                            } else if (result.status == kSwiftISCSIDextTaskCheckCondition) {
+                                status = kSwiftISCSIDextTaskCheckCondition;
+                            } else if (result.status == kSwiftISCSIDextTaskBusy) {
+                                status = kSwiftISCSIDextTaskBusy;
                             }
                         }
 
-                        if (!result.success && status == kHPiSCSIDextTaskGood) {
-                            status = kHPiSCSIDextTaskFailed;
+                        if (!result.success && status == kSwiftISCSIDextTaskGood) {
+                            status = kSwiftISCSIDextTaskFailed;
                         }
 
                         if (result.overflow) {
-                            status = kHPiSCSIDextTaskFailed;
+                            status = kSwiftISCSIDextTaskFailed;
                         }
 
                         uint32_t actualLength = 0;
                         if (isRead) {
-                            if (status == kHPiSCSIDextTaskGood) {
+                            if (status == kSwiftISCSIDextTaskGood) {
                                 actualLength = readCopyLen;
                             }
-                        } else if (status == kHPiSCSIDextTaskGood) {
+                        } else if (status == kSwiftISCSIDextTaskGood) {
                             actualLength = dataOutSize;
                             if (result.hasResidualCount) {
                                 if (result.residualCount <= dataOutSize) {
                                     actualLength = dataOutSize - result.residualCount;
                                 } else {
-                                    status = kHPiSCSIDextTaskFailed;
+                                    status = kSwiftISCSIDextTaskFailed;
                                     actualLength = 0;
                                 }
                             }
@@ -2287,7 +2287,7 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                             "[DEXT] Task %u completion callback exception: %s",
                             taskTag, ex.what());
                         IscsiLogger::instance()->error("DEXT", buf);
-                        if (!completeIfActive(kHPiSCSIDextTaskFailed, {}, 0)) {
+                        if (!completeIfActive(kSwiftISCSIDextTaskFailed, {}, 0)) {
                             releaseTask();
                         }
                     } catch (...) {
@@ -2296,7 +2296,7 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                             "[DEXT] Task %u completion callback unknown exception",
                             taskTag);
                         IscsiLogger::instance()->error("DEXT", buf);
-                        if (!completeIfActive(kHPiSCSIDextTaskFailed, {}, 0)) {
+                        if (!completeIfActive(kSwiftISCSIDextTaskFailed, {}, 0)) {
                             releaseTask();
                         }
                     }
@@ -2311,7 +2311,7 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                 "[DEXT] Task %u executeScsiCommand exception: %s",
                 taskTag, ex.what());
             IscsiLogger::instance()->error("DEXT", buf);
-            if (!completeIfActive(kHPiSCSIDextTaskFailed, {}, 0)) {
+            if (!completeIfActive(kSwiftISCSIDextTaskFailed, {}, 0)) {
                 releaseTask();
             }
             return;
@@ -2321,7 +2321,7 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                 "[DEXT] Task %u executeScsiCommand unknown exception",
                 taskTag);
             IscsiLogger::instance()->error("DEXT", buf);
-            if (!completeIfActive(kHPiSCSIDextTaskFailed, {}, 0)) {
+            if (!completeIfActive(kSwiftISCSIDextTaskFailed, {}, 0)) {
                 releaseTask();
             }
             return;

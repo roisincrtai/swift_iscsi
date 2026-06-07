@@ -131,7 +131,7 @@ struct StorageDefaultsConfig {
     uint64_t defaultDiskSizeMB = 256; // 256 MB
 
     // SCSI INQUIRY defaults — used when the disk store has no per-disk override
-    std::string defaultVendorId  = "HPiSCSI";    // 8-char max, padded with spaces
+    std::string defaultVendorId  = "HPiSCSI";    // 8-char max, padded with spaces (T10 vendor kept: "SwiftISCSI" exceeds 8 chars; frozen wire behaviour)
     std::string defaultProductId = "iSCSI Device"; // 16-char max, padded with spaces
 
     void resetDefaults();

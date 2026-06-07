@@ -7,14 +7,14 @@
 extern "C" {
 #endif
 
-void* hpiscsi_runtime_create(void);
-void hpiscsi_runtime_destroy(void* handle);
+void* swiftiscsi_runtime_create(void);
+void swiftiscsi_runtime_destroy(void* handle);
 
-bool hpiscsi_runtime_start_portal(void* handle, const char* address, uint16_t port);
-void hpiscsi_runtime_stop_portal(void* handle);
-bool hpiscsi_runtime_is_portal_running(void* handle);
+bool swiftiscsi_runtime_start_portal(void* handle, const char* address, uint16_t port);
+void swiftiscsi_runtime_stop_portal(void* handle);
+bool swiftiscsi_runtime_is_portal_running(void* handle);
 
-bool hpiscsi_runtime_add_target(void* handle,
+bool swiftiscsi_runtime_add_target(void* handle,
                                 const char* iqn,
                                 const char* alias,
                                 const char* listen_address,
@@ -25,68 +25,68 @@ bool hpiscsi_runtime_add_target(void* handle,
                                 bool mutual_chap_enabled,
                                 const char* mutual_chap_username,
                                 const char* mutual_chap_secret);
-bool hpiscsi_runtime_remove_target(void* handle, const char* iqn);
+bool swiftiscsi_runtime_remove_target(void* handle, const char* iqn);
 
 // Disk management
-bool hpiscsi_runtime_add_disk(void* handle,
+bool swiftiscsi_runtime_add_disk(void* handle,
                               const char* disk_id,
                               int disk_type,  // 0=ram, 1=virtual(new), 2=virtual(existing), 3=physical, 4=cdrom, 5=tape(file), 6=tape(ram), 7=tape(physical), 8=tape(existing)
                               const char* file_path,
                               uint64_t size_bytes,
                               uint32_t block_size,
                               const char* alias);
-bool hpiscsi_runtime_remove_disk(void* handle, const char* disk_id);
+bool swiftiscsi_runtime_remove_disk(void* handle, const char* disk_id);
 
 // LUN management
-bool hpiscsi_runtime_map_lun(void* handle,
+bool swiftiscsi_runtime_map_lun(void* handle,
                              const char* target_iqn,
                              uint64_t lun_id,
                              const char* disk_id,
                              bool read_only,
                              const char* alias);
-bool hpiscsi_runtime_unmap_lun(void* handle,
+bool swiftiscsi_runtime_unmap_lun(void* handle,
                                const char* target_iqn,
                                uint64_t lun_id);
 
 // Restore persisted configuration (disks, targets, LUNs) from config file
-void hpiscsi_runtime_restore_config(void* handle);
+void swiftiscsi_runtime_restore_config(void* handle);
 
 // Query persisted config for UI population
 // Returns number of persisted targets. Call with NULL out params to get count.
-int hpiscsi_runtime_get_target_count(void* handle);
-bool hpiscsi_runtime_get_target_info(void* handle, int index,
+int swiftiscsi_runtime_get_target_count(void* handle);
+bool swiftiscsi_runtime_get_target_info(void* handle, int index,
                                      char* iqn_buf, int iqn_buf_len,
                                      char* alias_buf, int alias_buf_len,
                                      char* listen_addr_buf, int listen_addr_buf_len,
                                      uint16_t* listen_port,
                                      bool* chap_required);
-int hpiscsi_runtime_get_disk_count(void* handle);
-bool hpiscsi_runtime_get_disk_info(void* handle, int index,
+int swiftiscsi_runtime_get_disk_count(void* handle);
+bool swiftiscsi_runtime_get_disk_info(void* handle, int index,
                                    char* disk_id_buf, int disk_id_buf_len,
                                    int* disk_type,
                                    char* file_path_buf, int file_path_buf_len,
                                    uint64_t* size_bytes,
                                    uint32_t* block_size,
                                    char* alias_buf, int alias_buf_len);
-int hpiscsi_runtime_get_lun_count(void* handle, const char* target_iqn);
-bool hpiscsi_runtime_get_lun_info(void* handle, const char* target_iqn, int index,
+int swiftiscsi_runtime_get_lun_count(void* handle, const char* target_iqn);
+bool swiftiscsi_runtime_get_lun_info(void* handle, const char* target_iqn, int index,
                                   uint64_t* lun_id,
                                   char* disk_id_buf, int disk_id_buf_len,
                                   bool* read_only,
                                   char* alias_buf, int alias_buf_len);
 
 // I/O statistics — per-disk (from VirtualDiskStore atomic counters)
-bool hpiscsi_runtime_get_disk_stats(void* handle, const char* disk_id,
+bool swiftiscsi_runtime_get_disk_stats(void* handle, const char* disk_id,
                                     uint64_t* bytes_read,
                                     uint64_t* bytes_written,
                                     uint64_t* read_ops,
                                     uint64_t* write_ops);
 
 // Session count for a specific target
-int hpiscsi_runtime_get_session_count(void* handle, const char* target_iqn);
+int swiftiscsi_runtime_get_session_count(void* handle, const char* target_iqn);
 
 // Session info for a specific target (index-based iteration)
-bool hpiscsi_runtime_get_session_info(void* handle, const char* target_iqn, int index,
+bool swiftiscsi_runtime_get_session_info(void* handle, const char* target_iqn, int index,
                                       char* initiator_name_buf, int initiator_name_buf_len,
                                       char* initiator_addr_buf, int initiator_addr_buf_len,
                                       uint16_t* initiator_port,
@@ -120,12 +120,12 @@ bool hpiscsi_runtime_get_session_info(void* handle, const char* target_iqn, int 
 // category: e.g. "PDU", "Login", "SCSI", "Connection", "Session"
 // direction: "TX", "RX", or "" for internal events
 // message: the log message
-typedef void (*hpiscsi_log_callback_t)(const char* level,
+typedef void (*swiftiscsi_log_callback_t)(const char* level,
                                        const char* category,
                                        const char* direction,
                                        const char* message);
 
-void hpiscsi_runtime_set_log_callback(void* handle, hpiscsi_log_callback_t callback);
+void swiftiscsi_runtime_set_log_callback(void* handle, swiftiscsi_log_callback_t callback);
 
 // ---------- Bonjour / mDNS target advertising ----------
 // See src/bonjour/bonjour_publisher.h for the implementation details.
@@ -134,18 +134,18 @@ void hpiscsi_runtime_set_log_callback(void* handle, hpiscsi_log_callback_t callb
 // Changes here take effect immediately — all currently-registered IQNs are
 // re-registered under the new name or withdrawn, as appropriate.
 
-bool hpiscsi_runtime_get_bonjour_enabled(void* handle);
-void hpiscsi_runtime_set_bonjour_enabled(void* handle, bool enabled);
+bool swiftiscsi_runtime_get_bonjour_enabled(void* handle);
+void swiftiscsi_runtime_set_bonjour_enabled(void* handle, bool enabled);
 
 // Copy the current service-name prefix into `buf` (NUL-terminated).  Returns
 // false on error / if `buf` is nullptr.
-bool hpiscsi_runtime_get_bonjour_service_prefix(void* handle,
+bool swiftiscsi_runtime_get_bonjour_service_prefix(void* handle,
                                                 char* buf, int buf_len);
-void hpiscsi_runtime_set_bonjour_service_prefix(void* handle,
+void swiftiscsi_runtime_set_bonjour_service_prefix(void* handle,
                                                 const char* prefix);
 
 // Diagnostics: number of currently-registered Bonjour service instances.
-int hpiscsi_runtime_get_bonjour_active_count(void* handle);
+int swiftiscsi_runtime_get_bonjour_active_count(void* handle);
 
 #ifdef __cplusplus
 }

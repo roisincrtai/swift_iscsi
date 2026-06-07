@@ -21,7 +21,7 @@ import Combine
 //   • com.apple.security.network.client  entitlement
 //   • NSBonjourServices = [ "_iscsi._tcp" ]  in Info.plist
 //   • NSLocalNetworkUsageDescription       in Info.plist  (macOS 15+ prompt)
-// All three are already present in initiator/HPiSCSI-Initiator.entitlements
+// All three are already present in initiator/SwiftISCSI-Initiator.entitlements
 // and initiator/Info.plist.
 //
 // Targets that are already discovered are skipped in the UI.

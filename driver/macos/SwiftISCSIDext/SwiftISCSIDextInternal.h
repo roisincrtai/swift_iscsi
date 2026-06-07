@@ -1,5 +1,5 @@
 /*
- * HPiSCSIDextInternal.h
+ * SwiftISCSIDextInternal.h
  *
  * DEXT-internal types — NOT shared with the bridge.  Holds C++ /
  * DriverKit types (std::atomic, IOLock*, std::unordered_map,
@@ -12,9 +12,9 @@
  *   State machine  (single atomic per object; no separate "active"/"toRelease" bools)
  *   ─────────────────────────────────────────────────────────────────────
  *
- *     HPiSCSIDextVHBAState     :  Stopped → Started → Draining → Stopped
- *     HPiSCSIDextTargetState   :  Stopped → Started → Draining → Stopped
- *     HPiSCSIDextUCState       :  Stopped → Started → Draining → Stopped
+ *     SwiftISCSIDextVHBAState     :  Stopped → Started → Draining → Stopped
+ *     SwiftISCSIDextTargetState   :  Stopped → Started → Draining → Stopped
+ *     SwiftISCSIDextUCState       :  Stopped → Started → Draining → Stopped
  *
  *   ─────────────────────────────────────────────────────────────────────
  *   Concurrency rules
@@ -41,14 +41,14 @@
  *   Ownership chain (Option A — resolved 2026-04-26 architecture review)
  *   ─────────────────────────────────────────────────────────────────────
  *
- *     One UserClient ←→ one HPiSCSIDextTarget.  The target is OWNED by
+ *     One UserClient ←→ one SwiftISCSIDextTarget.  The target is OWNED by
  *     its UC: the UC's free() destroys the target.  No clients[] /
  *     targetToClient[] arrays in the VHBA — the VHBA holds a single
  *     "primary UC" pointer (set under hbaLock at first attachUserClient),
  *     and the UC reaches the VHBA via the singleton.
  *
  *     Target lookup by ID is done via the VHBA's targets[] array, which
- *     stores a HPiSCSIDextTarget* (NOT a HPiSCSIDextTargetInfo struct).
+ *     stores a SwiftISCSIDextTarget* (NOT a SwiftISCSIDextTargetInfo struct).
  *     Slot store/clear in userCreateTarget / userRemoveTarget is under
  *     the VHBA's hbaLock.  Concurrent SCSI submission paths
  *     (UserProcessParallelTask) acquire-and-retain (CAS-loop) under
@@ -82,7 +82,7 @@
  *         uint32_t cur = obj->refCnt.load(std::memory_order_acquire);
  *         while (true) {
  *             if (obj->state.load(std::memory_order_acquire)
- *                     != HPiSCSIDextTargetState_Started) {
+ *                     != SwiftISCSIDextTargetState_Started) {
  *                 return nullptr;        // not granted
  *             }
  *             if (obj->refCnt.compare_exchange_weak(
@@ -107,14 +107,14 @@
  *     This lets the DEXT recover targetId from a bare tag — used by
  *     completeTaskFromApp / CopyClientMemoryForType_Impl to find the
  *     owning target's pendingScsiCmds map without an ABI change to
- *     HPiSCSIDextTaskCompletion.  Per-target counter is atomic so two
+ *     SwiftISCSIDextTaskCompletion.  Per-target counter is atomic so two
  *     framework threads can submit concurrently without colliding.
  *     16M-task wraparound is far beyond per-target in-flight count
  *     (capped at framework's MaximumTaskCount).
  */
 
-#ifndef HPISCSIDEXT_INTERNAL_H
-#define HPISCSIDEXT_INTERNAL_H
+#ifndef SWIFTISCSIDEXT_INTERNAL_H
+#define SWIFTISCSIDEXT_INTERNAL_H
 
 #include <atomic>
 #include <memory>
@@ -125,31 +125,31 @@
 #include <DriverKit/IOMemoryDescriptor.h>
 #include <DriverKit/OSAction.h>
 
-#include "HPiSCSIDextSharedTypes.h"
+#include "SwiftISCSIDextSharedTypes.h"
 
-class HPiSCSIDextUserClient;
-class HPiSCSIDextVHBA;
+class SwiftISCSIDextUserClient;
+class SwiftISCSIDextVHBA;
 
 /* ------------------------------------------------------------------ */
 /*  State enums                                                        */
 /* ------------------------------------------------------------------ */
 
-enum HPiSCSIDextVHBAState : uint32_t {
-    HPiSCSIDextVHBAState_Stopped  = 0,
-    HPiSCSIDextVHBAState_Started  = 1,
-    HPiSCSIDextVHBAState_Draining = 2,
+enum SwiftISCSIDextVHBAState : uint32_t {
+    SwiftISCSIDextVHBAState_Stopped  = 0,
+    SwiftISCSIDextVHBAState_Started  = 1,
+    SwiftISCSIDextVHBAState_Draining = 2,
 };
 
-enum HPiSCSIDextTargetState : uint32_t {
-    HPiSCSIDextTargetState_Stopped  = 0,
-    HPiSCSIDextTargetState_Started  = 1,
-    HPiSCSIDextTargetState_Draining = 2,
+enum SwiftISCSIDextTargetState : uint32_t {
+    SwiftISCSIDextTargetState_Stopped  = 0,
+    SwiftISCSIDextTargetState_Started  = 1,
+    SwiftISCSIDextTargetState_Draining = 2,
 };
 
-enum HPiSCSIDextUCState : uint32_t {
-    HPiSCSIDextUCState_Stopped  = 0,
-    HPiSCSIDextUCState_Started  = 1,
-    HPiSCSIDextUCState_Draining = 2,
+enum SwiftISCSIDextUCState : uint32_t {
+    SwiftISCSIDextUCState_Stopped  = 0,
+    SwiftISCSIDextUCState_Started  = 1,
+    SwiftISCSIDextUCState_Draining = 2,
 };
 
 /* ------------------------------------------------------------------ */
@@ -204,7 +204,7 @@ enum HPiSCSIDextUCState : uint32_t {
  *      queue — if we did this on workQueue itself we'd deadlock the
  *      head-of-line.  ParallelTaskCompletion is therefore
  *      DispatchAsync'd onto a separate interruptQueue.  See
- *      HPiSCSIDextVHBA::completeParallelTaskAndRelease for the
+ *      SwiftISCSIDextVHBA::completeParallelTaskAndRelease for the
  *      annotated rationale.
  *
  * Result: zero IOLocks, zero IORecursiveLocks, zero atomic-flag
@@ -242,55 +242,55 @@ private:
 /* ------------------------------------------------------------------ */
 
 /*
- * HPiSCSIDEXTVHBAPendingSCSICmd — owned by HPiSCSIDextTarget::pendingScsiCmds.
+ * SwiftISCSIDEXTVHBAPendingSCSICmd — owned by SwiftISCSIDextTarget::pendingScsiCmds.
  * The map stores std::unique_ptr<...> so erase() runs the dtor
  * automatically.  IOKit-refcounted members (OSAction, UC, IOMD) are
- * retained in the constructor and released by ~HPiSCSIDEXTVHBAPendingSCSICmd
+ * retained in the constructor and released by ~SwiftISCSIDEXTVHBAPendingSCSICmd
  * when unique_ptr destroys the cmd.
  */
-struct HPiSCSIDEXTVHBAPendingSCSICmd {
+struct SwiftISCSIDEXTVHBAPendingSCSICmd {
     uint32_t                    taskTag          = 0;        /* encoded (targetId<<24)|counter */
     uint32_t                    targetID         = 0;        /* decoded for fast access */
     uint64_t                    controllerTaskID = 0;
     uint32_t                    transferLength   = 0;
-    uint8_t                     dataDirection    = kHPiSCSIDextDataNone;
+    uint8_t                     dataDirection    = kSwiftISCSIDextDataNone;
     OSAction                   *completionAction = nullptr;  /* retained */
-    HPiSCSIDextUserClient      *uc               = nullptr;  /* retained */
+    SwiftISCSIDextUserClient      *uc               = nullptr;  /* retained */
     IOBufferMemoryDescriptor   *dataBufDesc      = nullptr;  /* retained (nullable) */
     bool                        dataBufDescExported = false; /* bridge mapping currently live */
 
-    ~HPiSCSIDEXTVHBAPendingSCSICmd();
+    ~SwiftISCSIDEXTVHBAPendingSCSICmd();
 };
 
 /*
- * HPiSCSIDEXTVHBAPendingMgmtCmd — owned by HPiSCSIDextTarget::pendingMgmtCmds.
+ * SwiftISCSIDEXTVHBAPendingMgmtCmd — owned by SwiftISCSIDextTarget::pendingMgmtCmds.
  */
-struct HPiSCSIDEXTVHBAPendingMgmtCmd {
+struct SwiftISCSIDEXTVHBAPendingMgmtCmd {
     uint32_t                    mgmtTag          = 0;
     uint32_t                    targetID         = 0;
     uint64_t                    lun              = 0;
     uint8_t                     function         = 0;
     uint32_t                    refTaskTag       = 0;
     OSAction                   *completionAction = nullptr;  /* retained */
-    HPiSCSIDextUserClient      *uc               = nullptr;  /* retained */
+    SwiftISCSIDextUserClient      *uc               = nullptr;  /* retained */
 
-    ~HPiSCSIDEXTVHBAPendingMgmtCmd();
+    ~SwiftISCSIDEXTVHBAPendingMgmtCmd();
 };
 
-struct HPiSCSIDextExportedSCSIMemory {
+struct SwiftISCSIDextExportedSCSIMemory {
     IOBufferMemoryDescriptor *descriptor = nullptr;
-    uint8_t dataDirection = kHPiSCSIDextDataNone;
+    uint8_t dataDirection = kSwiftISCSIDextDataNone;
 };
 
 /* ------------------------------------------------------------------ */
-/*  Per-target state — the renamed HPiSCSIDextTargetInfo               */
+/*  Per-target state — the renamed SwiftISCSIDextTargetInfo               */
 /* ------------------------------------------------------------------ */
 
 /*
- * HPiSCSIDextTarget — DEXT-internal per-target state.  Plain struct,
+ * SwiftISCSIDextTarget — DEXT-internal per-target state.  Plain struct,
  * not OSObject; lifetime governed by explicit atomic refCnt + state.
  *
- * Allocation site: userCreateTarget (new HPiSCSIDextTarget).  Stored
+ * Allocation site: userCreateTarget (new SwiftISCSIDextTarget).  Stored
  * in VHBA::ivars->targets[targetId].  Released when:
  *   1. userRemoveTarget flips state Started → Draining,
  *   2. all in-flight references drop refCnt to 0,
@@ -312,10 +312,10 @@ struct HPiSCSIDextExportedSCSIMemory {
  * targetLock is allocated once in the constructor and freed once in
  * the destructor.  It is NEVER torn down at state transitions.
  */
-struct HPiSCSIDextTarget {
+struct SwiftISCSIDextTarget {
     /* ----- Lifecycle (all atomic) ----- */
     std::atomic<uint32_t>  refCnt{0};
-    std::atomic<uint32_t>  state{HPiSCSIDextTargetState_Stopped};
+    std::atomic<uint32_t>  state{SwiftISCSIDextTargetState_Stopped};
     std::atomic<uint32_t>  nextTaskTag{1};   /* per-target counter; encoded with targetId on use */
 
     /* ----- No lock — all mutations are serialised on the VHBA's
@@ -326,37 +326,37 @@ struct HPiSCSIDextTarget {
     uint32_t               targetId                                = 0;
 
     /* ----- INQUIRY metadata (set-once at create, read-only) ----- */
-    char                   vendorId[kHPiSCSIDextVendorIdLength]   = {0};
-    char                   productId[kHPiSCSIDextProductIdLength] = {0};
+    char                   vendorId[kSwiftISCSIDextVendorIdLength]   = {0};
+    char                   productId[kSwiftISCSIDextProductIdLength] = {0};
     uint64_t               capacityBlocks                          = 0;
     uint32_t               blockSize                               = 0;
     uint8_t                deviceType                              = 0;
     uint8_t                removable                               = 0;
     uint8_t                readOnly                                = 0;
-    char                   iqn[kHPiSCSIDextMaxIQNLength]           = {0};
+    char                   iqn[kSwiftISCSIDextMaxIQNLength]           = {0};
 
     /* ----- Per-target pending queues (mutated under targetLock) ----- */
-    std::unordered_map<uint32_t, std::unique_ptr<HPiSCSIDEXTVHBAPendingSCSICmd>>  pendingScsiCmds;
-    std::unordered_map<uint32_t, std::unique_ptr<HPiSCSIDEXTVHBAPendingMgmtCmd>>  pendingMgmtCmds;
+    std::unordered_map<uint32_t, std::unique_ptr<SwiftISCSIDEXTVHBAPendingSCSICmd>>  pendingScsiCmds;
+    std::unordered_map<uint32_t, std::unique_ptr<SwiftISCSIDEXTVHBAPendingMgmtCmd>>  pendingMgmtCmds;
     /*
      * Per-task descriptors exported through CopyClientMemoryForType and
      * retained after SCSI completion so IOConnectUnmapMemory64 can look up
      * the same IOMemoryDescriptor instance with kIOMapReference.  The map
      * owns one retain per entry and transfers it to the unmap lookup.
      */
-    std::unordered_map<uint32_t, HPiSCSIDextExportedSCSIMemory> exportedScsiMemory;
+    std::unordered_map<uint32_t, SwiftISCSIDextExportedSCSIMemory> exportedScsiMemory;
 
     /* ----- Owning UC (retained while target is Started/Draining) ----- */
-    HPiSCSIDextUserClient *uc = nullptr;
+    SwiftISCSIDextUserClient *uc = nullptr;
 
     /* Constructor: zero-initialises atomic counters and trivial fields.
      * Returns with state = Stopped.  No lock allocation needed. */
-    HPiSCSIDextTarget();
+    SwiftISCSIDextTarget();
     /* Destructor: clears pending maps (must be empty by contract). */
-    ~HPiSCSIDextTarget();
+    ~SwiftISCSIDextTarget();
 
-    HPiSCSIDextTarget(const HPiSCSIDextTarget &) = delete;
-    HPiSCSIDextTarget &operator=(const HPiSCSIDextTarget &) = delete;
+    SwiftISCSIDextTarget(const SwiftISCSIDextTarget &) = delete;
+    SwiftISCSIDextTarget &operator=(const SwiftISCSIDextTarget &) = delete;
 };
 
 /* ------------------------------------------------------------------ */
@@ -391,12 +391,12 @@ static inline uint32_t taskTagToTargetId(uint32_t tag) {
  * the owner can flip Started→Draining, observe refCnt==0, and free
  * the struct between our state read and our refCnt bump.
  */
-static inline HPiSCSIDextTarget *targetTryRetain(HPiSCSIDextTarget *t) {
+static inline SwiftISCSIDextTarget *targetTryRetain(SwiftISCSIDextTarget *t) {
     if (!t) return nullptr;
     uint32_t cur = t->refCnt.load(std::memory_order_acquire);
     while (true) {
         if (t->state.load(std::memory_order_acquire)
-                != HPiSCSIDextTargetState_Started) {
+                != SwiftISCSIDextTargetState_Started) {
             return nullptr;
         }
         /*
@@ -425,10 +425,10 @@ static inline HPiSCSIDextTarget *targetTryRetain(HPiSCSIDextTarget *t) {
  * returned value is 0, the LAST releaser is responsible for
  * destroying the target (set state=Stopped, delete t).
  */
-static inline uint32_t targetRelease(HPiSCSIDextTarget *t) {
+static inline uint32_t targetRelease(SwiftISCSIDextTarget *t) {
     /* fetch_sub returns the OLD value; new value = old - 1. */
     uint32_t old = t->refCnt.fetch_sub(1, std::memory_order_acq_rel);
     return old - 1;
 }
 
-#endif /* HPISCSIDEXT_INTERNAL_H */
+#endif /* SWIFTISCSIDEXT_INTERNAL_H */

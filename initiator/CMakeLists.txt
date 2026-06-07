@@ -68,12 +68,12 @@ if(APPLE)
         src/driver_loader/macos/DriverLoader.swift
     )
 
-    set(APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/hpiscsi_initiator.icns")
+    set(APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/swiftiscsi_initiator.icns")
     set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
     set(APP_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/../license.txt")
     set_source_files_properties(${APP_LICENSE} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
 
-    add_executable(HPiSCSI-Initiator MACOSX_BUNDLE
+    add_executable(SwiftISCSI-Initiator MACOSX_BUNDLE
         ${INITIATOR_CPP_SOURCES}
         ${INITIATOR_SWIFT_SOURCES}
         ${APP_ICON}
@@ -87,15 +87,15 @@ else()
         src/config/config_manager_json_stub.cpp
     )
 
-    add_executable(HPiSCSI-Initiator
+    add_executable(SwiftISCSI-Initiator
         ${INITIATOR_CPP_SOURCES}
         src/main_headless.cpp
     )
 endif()
 
-target_compile_features(HPiSCSI-Initiator PRIVATE cxx_std_17)
+target_compile_features(SwiftISCSI-Initiator PRIVATE cxx_std_17)
 
-target_include_directories(HPiSCSI-Initiator PRIVATE
+target_include_directories(SwiftISCSI-Initiator PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     src
     src/config
@@ -103,19 +103,19 @@ target_include_directories(HPiSCSI-Initiator PRIVATE
     src/bridge
     src/bonjour
     src/driver_loader/macos
-    ${CMAKE_CURRENT_SOURCE_DIR}/../driver/macos/HPiSCSIDext
+    ${CMAKE_CURRENT_SOURCE_DIR}/../driver/macos/SwiftISCSIDext
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared/iscsi
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared/net
 )
 
-target_link_libraries(HPiSCSI-Initiator PRIVATE iscsi_shared)
+target_link_libraries(SwiftISCSI-Initiator PRIVATE iscsi_shared)
 
 if(APPLE)
     # DriverKit DEXT must be built/staged before initiator deploy embeds it.
-    add_dependencies(HPiSCSI-Initiator HPiSCSIDext)
+    add_dependencies(SwiftISCSI-Initiator SwiftISCSIDext)
 
-    target_link_libraries(HPiSCSI-Initiator PUBLIC
+    target_link_libraries(SwiftISCSI-Initiator PUBLIC
         "-framework Foundation"
         "-framework AppKit"
         "-framework SwiftUI"
@@ -124,15 +124,15 @@ if(APPLE)
     )
 
     # Suppress duplicate libc++ linker noise from mixed Swift/C++ link steps.
-    target_link_options(HPiSCSI-Initiator PRIVATE "-Wl,-no_warn_duplicate_libraries")
+    target_link_options(SwiftISCSI-Initiator PRIVATE "-Wl,-no_warn_duplicate_libraries")
 
-    set_target_properties(HPiSCSI-Initiator PROPERTIES
-        Swift_MODULE_NAME HPiSCSIInitiator
+    set_target_properties(SwiftISCSI-Initiator PROPERTIES
+        Swift_MODULE_NAME SwiftISCSIInitiator
     )
 
-    set_target_properties(HPiSCSI-Initiator PROPERTIES
+    set_target_properties(SwiftISCSI-Initiator PROPERTIES
         MACOSX_BUNDLE TRUE
-        MACOSX_BUNDLE_ICON_FILE "hpiscsi_initiator.icns"
+        MACOSX_BUNDLE_ICON_FILE "swiftiscsi_initiator.icns"
         MACOSX_FRAMEWORK_IDENTIFIER "com.swiftiscsi.initiator"
         OUTPUT_NAME "Swift iSCSI Initiator"
         MACOSX_BUNDLE_EXECUTABLE_NAME "Swift iSCSI Initiator"
@@ -144,25 +144,25 @@ if(APPLE)
         XCODE_ATTRIBUTE_CLANG_CXX_LANGUAGE_STANDARD "c++17"
         XCODE_ATTRIBUTE_SWIFT_OBJC_INTEROP_MODE "objcxx"
         XCODE_ATTRIBUTE_OTHER_SWIFT_FLAGS "-cxx-interoperability-mode=default -Xcc -fmodule-map-file=${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/module.modulemap -Xcc -fmodule-map-file=${CMAKE_CURRENT_SOURCE_DIR}/../shared/module.modulemap"
-        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/HPiSCSI-Initiator.entitlements"
+        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/SwiftISCSI-Initiator.entitlements"
     )
 
     # Keep build/unsigned truly unsigned; deployment signing is handled by macdeploy.sh.
-    set_target_properties(HPiSCSI-Initiator PROPERTIES
+    set_target_properties(SwiftISCSI-Initiator PROPERTIES
         XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
         XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "NO"
         XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-"
     )
 else()
     find_package(Threads REQUIRED)
-    target_link_libraries(HPiSCSI-Initiator PRIVATE Threads::Threads)
+    target_link_libraries(SwiftISCSI-Initiator PRIVATE Threads::Threads)
 
     if(WIN32)
-        target_link_libraries(HPiSCSI-Initiator PRIVATE ws2_32 wsock32)
+        target_link_libraries(SwiftISCSI-Initiator PRIVATE ws2_32 wsock32)
     endif()
 endif()
 
-set_target_properties(HPiSCSI-Initiator PROPERTIES
+set_target_properties(SwiftISCSI-Initiator PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${BUILD_OUTPUT_ROOT}/unsigned"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${BUILD_OUTPUT_ROOT}/unsigned"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${BUILD_OUTPUT_ROOT}/unsigned"
@@ -177,7 +177,7 @@ if(APPLE)
 
     # Sign + bundle initiator into build/dist (build/unsigned remains unsigned).
     add_custom_target(sign-initiator
-        DEPENDS HPiSCSI-Initiator
+        DEPENDS SwiftISCSI-Initiator
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_APP}"
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_BIN}"
         COMMAND /bin/rm -rf "${UNSIGNED_APP}/Contents/_CodeSignature"
@@ -189,7 +189,7 @@ if(APPLE)
     add_custom_target(deploy-initiator DEPENDS sign-initiator)
 
     # Auto-deploy: copy unsigned app from build/unsigned to build/dist, then sign/package there.
-    add_custom_command(TARGET HPiSCSI-Initiator POST_BUILD
+    add_custom_command(TARGET SwiftISCSI-Initiator POST_BUILD
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_APP}"
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_BIN}"
         COMMAND /bin/rm -rf "${UNSIGNED_APP}/Contents/_CodeSignature"

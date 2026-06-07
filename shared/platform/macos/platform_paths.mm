@@ -26,7 +26,7 @@ std::string getHomeDirectory() {
 }
 
 std::string getConfigDirectory() {
-    std::string dir = getHomeDirectory() + "/Documents/hpiscsi/config";
+    std::string dir = getHomeDirectory() + "/Documents/swiftiscsi/config";
     fs::create_directories(dir);
     return dir;
 }
@@ -36,7 +36,7 @@ std::string getConfigFilePath() {
 }
 
 std::string getDefaultDiskPath() {
-    std::string dir = getHomeDirectory() + "/Documents/hpiscsi/virtual_disk";
+    std::string dir = getHomeDirectory() + "/Documents/swiftiscsi/virtual_disk";
     fs::create_directories(dir);
     return dir;
 }

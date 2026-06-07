@@ -30,10 +30,10 @@ struct AddTargetDialogView: View {
                         .frame(width: 90)
                 }
             }
-            .font(hpiscsiUnifiedListFont)
+            .font(swiftiscsiUnifiedListFont)
 
             Toggle("Auto connect", isOn: $state.autoConnect)
-                .font(hpiscsiUnifiedListFont)
+                .font(swiftiscsiUnifiedListFont)
 
             HStack {
                 Spacer()

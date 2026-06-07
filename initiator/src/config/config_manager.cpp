@@ -52,15 +52,15 @@ std::string effectiveHomeDirectory() {
 }
 
 std::filesystem::path preferredConfigDirPath() {
-    return std::filesystem::path(effectiveHomeDirectory()) / "Documents" / "hpiscsi" / "config";
+    return std::filesystem::path(effectiveHomeDirectory()) / "Documents" / "swiftiscsi" / "config";
 }
 
 std::filesystem::path legacyConfigDirPath() {
     const char* home = std::getenv("HOME");
     if (!home || home[0] == '\0') {
-        return std::filesystem::current_path() / ".hpiscsi";
+        return std::filesystem::current_path() / ".swiftiscsi";
     }
-    return std::filesystem::path(home) / ".hpiscsi";
+    return std::filesystem::path(home) / ".swiftiscsi";
 }
 
 std::filesystem::path preferredConfigFilePath() {

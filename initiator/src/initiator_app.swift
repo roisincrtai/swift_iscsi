@@ -31,7 +31,7 @@ struct InitiatorWindowAccessor: NSViewRepresentable {
     }
 }
 
-final class HPiSCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
+final class SwiftISCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
     weak var controller: MainWindowController?
     private let mainWindowCloseDelegate = InitiatorMainWindowCloseDelegate()
     private var configuredWindowNumbers: Set<Int> = []
@@ -99,13 +99,13 @@ final class HPiSCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
         }
         configuredWindowNumbers.insert(window.windowNumber)
 
-        window.identifier = NSUserInterfaceItemIdentifier("HPiSCSIInitiatorMainWindow")
+        window.identifier = NSUserInterfaceItemIdentifier("SwiftISCSIInitiatorMainWindow")
         window.styleMask.insert([.titled, .closable, .miniaturizable, .resizable])
         window.minSize = NSSize(width: 1100, height: 720)
         window.isMovable = true
         window.isMovableByWindowBackground = true
         window.level = .normal
-        window.setFrameAutosaveName("HPiSCSIInitiatorMainWindowFrame")
+        window.setFrameAutosaveName("SwiftISCSIInitiatorMainWindowFrame")
         if window.delegate !== mainWindowCloseDelegate {
             window.delegate = mainWindowCloseDelegate
         }
@@ -176,8 +176,8 @@ final class HPiSCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct HPiSCSIInitiatorApp: App {
-    @NSApplicationDelegateAdaptor(HPiSCSIInitiatorMenuController.self) private var menuController
+struct SwiftISCSIInitiatorApp: App {
+    @NSApplicationDelegateAdaptor(SwiftISCSIInitiatorMenuController.self) private var menuController
     @StateObject private var controller = MainWindowController()
 
     var body: some Scene {

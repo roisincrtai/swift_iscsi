@@ -50,13 +50,13 @@ warn()  { printf '%b\n' "${YELLOW}[deploy]${NC} $*"; }
 
 INITIATOR_DEXT_DST=""
 INITIATOR_DEXT_DEPLOY_COPY=""
-INITIATOR_APP_ENTITLEMENTS="${REPO_ROOT}/initiator/HPiSCSI-Initiator.entitlements"
-TARGET_APP_ENTITLEMENTS="${REPO_ROOT}/target/HPiSCSI-Target.entitlements"
-DRIVER_DEXT_ENTITLEMENTS="${REPO_ROOT}/driver/macos/HPiSCSIDext/HPiSCSIDext.entitlements"
+INITIATOR_APP_ENTITLEMENTS="${REPO_ROOT}/initiator/SwiftISCSI-Initiator.entitlements"
+TARGET_APP_ENTITLEMENTS="${REPO_ROOT}/target/SwiftISCSI-Target.entitlements"
+DRIVER_DEXT_ENTITLEMENTS="${REPO_ROOT}/driver/macos/SwiftISCSIDext/SwiftISCSIDext.entitlements"
 
 find_initiator_dext() {
-    if [[ -n "${HPISCSI_DEXT_PATH:-}" && -d "${HPISCSI_DEXT_PATH}" ]]; then
-        echo "${HPISCSI_DEXT_PATH}"
+    if [[ -n "${SWIFTISCSI_DEXT_PATH:-}" && -d "${SWIFTISCSI_DEXT_PATH}" ]]; then
+        echo "${SWIFTISCSI_DEXT_PATH}"
         return 0
     fi
 
@@ -84,9 +84,9 @@ find_initiator_dext() {
 
     local -a preferred_names=(
         "com.swiftiscsi.initiator.dext.vhba.dext"
-        "HPiSCSIDext.dext"
+        "SwiftISCSIDext.dext"
         "com.swiftiscsi.initiator.dext.vhba.systemextension"
-        "HPiSCSIDext.systemextension"
+        "SwiftISCSIDext.systemextension"
     )
 
     local dir
@@ -122,7 +122,7 @@ embed_initiator_driver() {
 
     if ! dext_src="$(find_initiator_dext)"; then
         error "  DEXT not found; cannot package initiator without driver bundle"
-        error "  Set HPISCSI_DEXT_PATH=<path/to/*.dext> to provide an explicit bundle"
+        error "  Set SWIFTISCSI_DEXT_PATH=<path/to/*.dext> to provide an explicit bundle"
         return 1
     fi
 
@@ -249,7 +249,7 @@ else
     # Target.  Both the target and the initiator run sandboxed.
     # Previously this branch signed without `--entitlements`,
     # so the target's `app-sandbox: true` declaration in
-    # HPiSCSI-Target.entitlements was never embedded into the signed
+    # SwiftISCSI-Target.entitlements was never embedded into the signed
     # binary and the sandbox never activated at runtime.  We now pass
     # the entitlements file explicitly so the target genuinely runs
     # sandboxed — matching the initiator's behaviour and the contents

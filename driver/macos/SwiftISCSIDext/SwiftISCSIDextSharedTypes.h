@@ -1,7 +1,7 @@
 /*
- * HPiSCSIDextSharedTypes.h
+ * SwiftISCSIDextSharedTypes.h
  *
- * Types shared between the HPiSCSI DEXT and the Qt initiator app.
+ * Types shared between the SwiftISCSI DEXT and the Qt initiator app.
  * Must compile in both DriverKit and regular userspace environments.
  *
  * Architecture (Option A — NullDriver-style, 2026-04-25 redesign):
@@ -12,7 +12,7 @@
  *   - There are NO shared-memory rings any more.  The two upcall paths
  *     (IO + task-mgmt) carry the full descriptor in `asyncData[]` words;
  *     completions come back as a synchronous IOConnectCallStructMethod
- *     (kHPiSCSIDextCompleteScsiCmd).  Per-task data buffers are mapped
+ *     (kSwiftISCSIDextCompleteScsiCmd).  Per-task data buffers are mapped
  *     zero-copy via IOConnectMapMemory64(memType=0x80000000|taskTag),
  *     keyed by the full 32-bit taskTag (NOT a slot index — the previous
  *     slot scheme had a (slot, tag) desync race that produced the
@@ -25,8 +25,8 @@
  * per-task data-buffer mapping unchanged.
  */
 
-#ifndef HPISCSI_DEXT_SHARED_TYPES_H
-#define HPISCSI_DEXT_SHARED_TYPES_H
+#ifndef SWIFTISCSI_DEXT_SHARED_TYPES_H
+#define SWIFTISCSI_DEXT_SHARED_TYPES_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -38,13 +38,13 @@
 /* ------------------------------------------------------------------ */
 
 enum {
-    kHPiSCSIDextMaxTargets          = 64,
-    kHPiSCSIDextMaxTasksPerTarget   = 32,
-    kHPiSCSIDextMaxTotalTasks       = 256,
-    kHPiSCSIDextMaxCDBLength        = 16,
-    kHPiSCSIDextMaxSenseLength      = 64,
-    kHPiSCSIDextVendorIdLength      = 8,
-    kHPiSCSIDextProductIdLength     = 16,
+    kSwiftISCSIDextMaxTargets          = 64,
+    kSwiftISCSIDextMaxTasksPerTarget   = 32,
+    kSwiftISCSIDextMaxTotalTasks       = 256,
+    kSwiftISCSIDextMaxCDBLength        = 16,
+    kSwiftISCSIDextMaxSenseLength      = 64,
+    kSwiftISCSIDextVendorIdLength      = 8,
+    kSwiftISCSIDextProductIdLength     = 16,
 
     /*
      * iSCSI Qualified Name — per RFC 3720 §3.2.6.3.1, the IQN string has
@@ -52,7 +52,7 @@ enum {
      * 224 = 223 + 1 keeps the struct trivially NUL-terminated and aligned
      * to a sensible byte boundary.
      */
-    kHPiSCSIDextMaxIQNLength        = 224,
+    kSwiftISCSIDextMaxIQNLength        = 224,
 
     /*
      * Submission ring (DEXT → bridge) and completion ring (bridge →
@@ -63,8 +63,8 @@ enum {
      * SCSI framework's per-task IOMemoryDescriptor (zero-copy data
      * path, no preallocation of I/O buffers anywhere).
      */
-    kHPiSCSIDextSubmissionRingEntries = 2048,
-    kHPiSCSIDextCompletionRingEntries = 2048,
+    kSwiftISCSIDextSubmissionRingEntries = 2048,
+    kSwiftISCSIDextCompletionRingEntries = 2048,
 
     /*
      * Coalescing batch size — both consumer drains stop after this
@@ -72,7 +72,7 @@ enum {
      * via a wake to the producer.  Bounds the per-drain CPU spike
      * and gives stalled producers a fairness window.
      */
-    kHPiSCSIDextDrainBatchSize        = 64,
+    kSwiftISCSIDextDrainBatchSize        = 64,
 };
 
 /* ------------------------------------------------------------------ */
@@ -84,38 +84,38 @@ enum {
  * positions so legacy clients get a clean kIOReturnUnsupported instead
  * of accidentally hitting a different handler.
  *
- *   kHPiSCSIDextSetRingBufferConfig (10) → REMOVED.  No rings to size.
- *   kHPiSCSIDextWakeCompletionDrainer (13) → REMOVED.  No drainer to wake.
+ *   kSwiftISCSIDextSetRingBufferConfig (10) → REMOVED.  No rings to size.
+ *   kSwiftISCSIDextWakeCompletionDrainer (13) → REMOVED.  No drainer to wake.
  *
  * The selector ID slots are kept reserved (no renumbering) so that an
  * older bridge that calls one of them gets kIOReturnUnsupported logged
  * loudly rather than silently corrupting a different operation.
  */
-enum HPiSCSIDextSelector {
-    kHPiSCSIDextOpen                       = 0,
-    kHPiSCSIDextClose                      = 1,
-    kHPiSCSIDextCreateTarget               = 2,
-    kHPiSCSIDextRemoveTarget               = 3,
-    kHPiSCSIDextFetchTask                  = 4,    /* Legacy no-op, kept for ABI */
-    kHPiSCSIDextCompleteTask               = 5,    /* Legacy alias of CompleteScsiCmd */
-    kHPiSCSIDextGetTaskWriteData           = 6,    /* Legacy no-op */
-    kHPiSCSIDextSetTaskReadData            = 7,    /* Legacy no-op */
+enum SwiftISCSIDextSelector {
+    kSwiftISCSIDextOpen                       = 0,
+    kSwiftISCSIDextClose                      = 1,
+    kSwiftISCSIDextCreateTarget               = 2,
+    kSwiftISCSIDextRemoveTarget               = 3,
+    kSwiftISCSIDextFetchTask                  = 4,    /* Legacy no-op, kept for ABI */
+    kSwiftISCSIDextCompleteTask               = 5,    /* Legacy alias of CompleteScsiCmd */
+    kSwiftISCSIDextGetTaskWriteData           = 6,    /* Legacy no-op */
+    kSwiftISCSIDextSetTaskReadData            = 7,    /* Legacy no-op */
     /*
      * Reactivated 2026-04-25 (Option A) — bridge calls this synchronously
-     * when an iSCSI exchange completes.  Payload is HPiSCSIDextTaskCompletion.
+     * when an iSCSI exchange completes.  Payload is SwiftISCSIDextTaskCompletion.
      * The DEXT validates full 32-bit taskTag against pendingTasks[] under
      * stateLock and calls ParallelTaskCompletion on success.
      */
-    kHPiSCSIDextCompleteScsiCmd            = 8,
-    kHPiSCSIDextCompleteTaskMgmt           = 9,
-    kHPiSCSIDextSetRingBufferConfig        = 10,   /* REMOVED — handler returns kIOReturnUnsupported */
+    kSwiftISCSIDextCompleteScsiCmd            = 8,
+    kSwiftISCSIDextCompleteTaskMgmt           = 9,
+    kSwiftISCSIDextSetRingBufferConfig        = 10,   /* REMOVED — handler returns kIOReturnUnsupported */
     /*
      * Async-callback registration — bridge calls IOConnectCallAsyncStructMethod
      * with these selectors so the DEXT can save the OSAction* completion
      * handle and later call AsyncCompletion(action, status, scalars, count)
      * to deliver each new task descriptor.  Under Option A the asyncData[]
-     * array carries the full HPiSCSIDextTaskDescriptor / HPiSCSIDextTaskMgmtDescriptor
-     * — see HPiSCSIDextTaskAsyncSlotCount below.
+     * array carries the full SwiftISCSIDextTaskDescriptor / SwiftISCSIDextTaskMgmtDescriptor
+     * — see SwiftISCSIDextTaskAsyncSlotCount below.
      */
     /*
      * Async-callback registration — bridge calls IOConnectCallAsyncStructMethod
@@ -127,8 +127,8 @@ enum HPiSCSIDextSelector {
      * deliver task descriptors via asyncData[].  Step 5 of the ringbuf
      * cutover decommissions these in favour of submission-ring traffic.
      */
-    kHPiSCSIDextRegisterIoTaskCallback     = 11,
-    kHPiSCSIDextRegisterTaskMgmtCallback   = 12,
+    kSwiftISCSIDextRegisterIoTaskCallback     = 11,
+    kSwiftISCSIDextRegisterTaskMgmtCallback   = 12,
 
     /*
      * Wake selectors — bridge → DEXT zero-payload doorbells.
@@ -144,8 +144,8 @@ enum HPiSCSIDextSelector {
      *                submission ring was full at enqueue time) can
      *                wake and retry.  (Wired in step 5.)
      */
-    kHPiSCSIDextWakeCompletionDrainer      = 13,
-    kHPiSCSIDextWakeSubmissionProducers    = 14,
+    kSwiftISCSIDextWakeCompletionDrainer      = 13,
+    kSwiftISCSIDextWakeSubmissionProducers    = 14,
 
     /*
      * Backpressure-drained registration selectors (NEW with the
@@ -164,18 +164,18 @@ enum HPiSCSIDextSelector {
      *                bridge isn't a submission-ring producer; kept for
      *                API symmetry).
      */
-    kHPiSCSIDextRegisterCompletionDrainedAction = 15,
-    kHPiSCSIDextRegisterSubmissionDrainedAction = 16,
+    kSwiftISCSIDextRegisterCompletionDrainedAction = 15,
+    kSwiftISCSIDextRegisterSubmissionDrainedAction = 16,
 
     /*
      * Diagnostic stats snapshot (selector 17).  Bridge calls
      * IOConnectCallStructMethod with output buffer sized to
-     * HPiSCSIDextVhbaStatsSnapshot.  Lock-free path: the handler
+     * SwiftISCSIDextVhbaStatsSnapshot.  Lock-free path: the handler
      * just performs atomic loads on the VHBA's ivars stats counters
      * and copies them into the output struct.  Safe to poll at the
      * UI refresh interval without affecting the I/O hot path.
      */
-    kHPiSCSIDextGetVhbaStats               = 17,
+    kSwiftISCSIDextGetVhbaStats               = 17,
 
     /*
      * Selector 18: bridge registers an OSAction the DEXT fires after
@@ -185,12 +185,12 @@ enum HPiSCSIDextSelector {
      * data remains mapped until the Apple SCSI framework has accepted
      * the completion, but no payload is copied.
      */
-    kHPiSCSIDextRegisterTaskCompletedAction = 18,
-    kHPiSCSIDextSelectorCount               = 19
+    kSwiftISCSIDextRegisterTaskCompletedAction = 18,
+    kSwiftISCSIDextSelectorCount               = 19
 };
 
 /* CopyClientMemoryForType type IDs */
-enum HPiSCSIDextMemoryType {
+enum SwiftISCSIDextMemoryType {
     /*
      * Per-task zero-copy data buffer, addressed by the FULL 32-bit taskTag.
      *
@@ -201,11 +201,11 @@ enum HPiSCSIDextMemoryType {
      *
      *     if (type & 0x80000000) {
      *         uint32_t taskTag = (uint32_t)(type & 0x7FFFFFFFu);
-     *         uint32_t slot    = taskTag % kHPiSCSIDextMaxTotalTasks;
+     *         uint32_t slot    = taskTag % kSwiftISCSIDextMaxTotalTasks;
      *         // validate pendingTasks[slot].active && taskTag matches
      *     }
      *
-     * This replaces the 2026-04-24 "kHPiSCSIDextMemDataBufferBase + slot"
+     * This replaces the 2026-04-24 "kSwiftISCSIDextMemDataBufferBase + slot"
      * scheme.  The slot scheme had a desync window where a stale completion
      * for tag T1 (slot S) could be delivered after T1 completed and slot S
      * was reused for T2 — the bridge could then map S and write into T2's
@@ -222,16 +222,16 @@ enum HPiSCSIDextMemoryType {
      * Memory type 0..3 are kept as REMOVED markers so legacy bridges get a
      * clear kIOReturnUnsupported instead of an unrelated default branch.
      */
-    kHPiSCSIDextMemPerTaskBase          = 0x80000000u,
-    kHPiSCSIDextMemPerTaskMask          = 0x7FFFFFFFu,
+    kSwiftISCSIDextMemPerTaskBase          = 0x80000000u,
+    kSwiftISCSIDextMemPerTaskMask          = 0x7FFFFFFFu,
 
     /* Legacy shared-memory ring types — REMOVED 2026-04-25, reserved.
      * The DEXT returns kIOReturnUnsupported for any of these so older
      * bridges fail loudly. */
-    kHPiSCSIDextMemIoRingBuffer         = 0,   /* REMOVED */
-    kHPiSCSIDextMemDataBuffer           = 1,   /* REMOVED (was the old 64MB pool) */
-    kHPiSCSIDextMemTaskMgmtRingBuffer   = 2,   /* REMOVED */
-    kHPiSCSIDextMemCompletionRingBuffer = 3,   /* REMOVED (renamed to ...RingV2 below) */
+    kSwiftISCSIDextMemIoRingBuffer         = 0,   /* REMOVED */
+    kSwiftISCSIDextMemDataBuffer           = 1,   /* REMOVED (was the old 64MB pool) */
+    kSwiftISCSIDextMemTaskMgmtRingBuffer   = 2,   /* REMOVED */
+    kSwiftISCSIDextMemCompletionRingBuffer = 3,   /* REMOVED (renamed to ...RingV2 below) */
 
     /*
      * Ring shared memory — fixed memoryType IDs for the two rings.
@@ -241,28 +241,28 @@ enum HPiSCSIDextMemoryType {
      * matching memoryType.
      *
      *   memoryType = 4: submission ring (DEXT → bridge).  DEXT
-     *                   writes HPiSCSIDextSubmissionEntry; bridge
-     *                   reads.  Header: HPiSCSIDextRingHeader.
+     *                   writes SwiftISCSIDextSubmissionEntry; bridge
+     *                   reads.  Header: SwiftISCSIDextRingHeader.
      *
      *   memoryType = 5: completion ring (bridge → DEXT).  Bridge
-     *                   writes HPiSCSIDextCompletionEntry; DEXT
-     *                   reads.  Header: HPiSCSIDextRingHeader.
+     *                   writes SwiftISCSIDextCompletionEntry; DEXT
+     *                   reads.  Header: SwiftISCSIDextRingHeader.
      *
      * The 0x80000000-bit per-task data-buffer scheme above stays
      * — those IDs ARE used and live in a different numeric range.
      */
-    kHPiSCSIDextMemSubmissionRing       = 4,
-    kHPiSCSIDextMemCompletionRing       = 5,
+    kSwiftISCSIDextMemSubmissionRing       = 4,
+    kSwiftISCSIDextMemCompletionRing       = 5,
 };
 
 /* ------------------------------------------------------------------ */
 /*  Data direction                                                     */
 /* ------------------------------------------------------------------ */
 
-enum HPiSCSIDextDataDirection {
-    kHPiSCSIDextDataNone    = 0,
-    kHPiSCSIDextDataRead    = 1,   /* Target -> Initiator (data-in)  */
-    kHPiSCSIDextDataWrite   = 2,   /* Initiator -> Target (data-out) */
+enum SwiftISCSIDextDataDirection {
+    kSwiftISCSIDextDataNone    = 0,
+    kSwiftISCSIDextDataRead    = 1,   /* Target -> Initiator (data-in)  */
+    kSwiftISCSIDextDataWrite   = 2,   /* Initiator -> Target (data-out) */
 };
 
 /*
@@ -271,7 +271,7 @@ enum HPiSCSIDextDataDirection {
  * transitively via IOUserSCSIParallelInterfaceController.h.
  *
  * The Qt app does NOT use these constants — it uses our
- * HPiSCSIDextDataDirection enum (kHPiSCSIDextDataRead/Write/None).
+ * SwiftISCSIDextDataDirection enum (kSwiftISCSIDextDataRead/Write/None).
  * The DEXT maps Apple's direction constants to ours in
  * UserProcessParallelTask_Impl.
  *
@@ -285,11 +285,11 @@ enum HPiSCSIDextDataDirection {
 /*  Task status codes (SAM standard)                                   */
 /* ------------------------------------------------------------------ */
 
-enum HPiSCSIDextTaskResult {
-    kHPiSCSIDextTaskGood            = 0x00,
-    kHPiSCSIDextTaskCheckCondition  = 0x02,
-    kHPiSCSIDextTaskBusy            = 0x08,
-    kHPiSCSIDextTaskFailed          = 0xFF,
+enum SwiftISCSIDextTaskResult {
+    kSwiftISCSIDextTaskGood            = 0x00,
+    kSwiftISCSIDextTaskCheckCondition  = 0x02,
+    kSwiftISCSIDextTaskBusy            = 0x08,
+    kSwiftISCSIDextTaskFailed          = 0xFF,
 };
 
 /* ------------------------------------------------------------------ */
@@ -306,50 +306,50 @@ enum HPiSCSIDextTaskResult {
  */
 typedef struct {
     uint32_t    targetId;
-    char        vendorId[kHPiSCSIDextVendorIdLength];
-    char        productId[kHPiSCSIDextProductIdLength];
+    char        vendorId[kSwiftISCSIDextVendorIdLength];
+    char        productId[kSwiftISCSIDextProductIdLength];
     uint64_t    capacityBlocks;
     uint32_t    blockSize;
     uint8_t     deviceType;
     uint8_t     removable;
     uint8_t     readOnly;
     uint8_t     reserved;
-    char        iqn[kHPiSCSIDextMaxIQNLength];   /* NUL-terminated; empty = unknown */
-} HPiSCSIDextCreateTargetArgs;
+    char        iqn[kSwiftISCSIDextMaxIQNLength];   /* NUL-terminated; empty = unknown */
+} SwiftISCSIDextCreateTargetArgs;
 
 /*
  * RemoveTarget input.
  */
 typedef struct {
     uint32_t    targetId;
-} HPiSCSIDextRemoveTargetArgs;
+} SwiftISCSIDextRemoveTargetArgs;
 
 /*
  * Task descriptor: the full payload the DEXT delivers to the bridge via
  * AsyncCompletion(ioTaskCallbackAction, status, scalars, count) under
  * Option A.  Carried across the kernel boundary as `asyncData[]` words —
- * see HPiSCSIDextTaskAsyncSlotCount for the wire layout the bridge unpacks.
+ * see SwiftISCSIDextTaskAsyncSlotCount for the wire layout the bridge unpacks.
  *
  * Same fields the IO ring buffer used to carry; the wire transport changed,
  * the meaning did not.  `dataSlotIndex` is retained for source compatibility
  * but Option A does NOT use it for buffer mapping (the bridge maps via
- * `0x80000000 | taskTag` instead — see kHPiSCSIDextMemPerTaskBase).
+ * `0x80000000 | taskTag` instead — see kSwiftISCSIDextMemPerTaskBase).
  */
 typedef struct {
     uint32_t    taskTag;
     uint32_t    targetId;
     uint64_t    lun;
-    uint8_t     cdb[kHPiSCSIDextMaxCDBLength];
+    uint8_t     cdb[kSwiftISCSIDextMaxCDBLength];
     uint8_t     cdbLength;
-    uint8_t     dataDirection;      /* HPiSCSIDextDataDirection */
+    uint8_t     dataDirection;      /* SwiftISCSIDextDataDirection */
     uint8_t     reserved[2];
     uint32_t    transferLength;     /* Expected data transfer bytes */
     uint32_t    dataSlotIndex;      /* Vestigial; bridge maps by taskTag instead */
     uint32_t    timeoutMs;          /* Timeout in milliseconds (from fTimeoutInMilliSec) */
-} HPiSCSIDextTaskDescriptor;
+} SwiftISCSIDextTaskDescriptor;
 
 /*
- * Number of uint64_t scalars used to carry HPiSCSIDextTaskDescriptor across
+ * Number of uint64_t scalars used to carry SwiftISCSIDextTaskDescriptor across
  * AsyncCompletion under Option A.  Wire layout (DEXT pack ↔ bridge unpack):
  *
  *   asyncData[0] = (uint64_t)taskTag     | ((uint64_t)targetId      << 32)
@@ -359,26 +359,26 @@ typedef struct {
  *   asyncData[4] = bytes  0..7  of cdb (little-endian on Apple Silicon)
  *   asyncData[5] = bytes  8..15 of cdb
  *
- * Total 6 scalars × 8 B = 48 B — exactly sizeof(HPiSCSIDextTaskDescriptor) minus the
+ * Total 6 scalars × 8 B = 48 B — exactly sizeof(SwiftISCSIDextTaskDescriptor) minus the
  * vestigial `dataSlotIndex` and `reserved[2]` (which the bridge does not consume
  * under Option A).  Comfortably below the IOKit async-arg ceiling (16 scalars).
  */
-enum { kHPiSCSIDextTaskAsyncSlotCount = 6 };
+enum { kSwiftISCSIDextTaskAsyncSlotCount = 6 };
 
 /*
  * Task completion: bridge sends this back to the DEXT via the synchronous
- * IOConnectCallStructMethod(kHPiSCSIDextCompleteScsiCmd) selector under
+ * IOConnectCallStructMethod(kSwiftISCSIDextCompleteScsiCmd) selector under
  * Option A.  The DEXT validates the full 32-bit taskTag against
- * pendingTasks[taskTag % kHPiSCSIDextMaxTotalTasks].taskTag under stateLock.
+ * pendingTasks[taskTag % kSwiftISCSIDextMaxTotalTasks].taskTag under stateLock.
  */
 typedef struct {
     uint32_t    taskTag;
-    uint8_t     scsiStatus;         /* HPiSCSIDextTaskResult */
+    uint8_t     scsiStatus;         /* SwiftISCSIDextTaskResult */
     uint8_t     senseLength;
     uint8_t     reserved[2];
-    uint8_t     sense[kHPiSCSIDextMaxSenseLength];
+    uint8_t     sense[kSwiftISCSIDextMaxSenseLength];
     uint32_t    actualTransferLength;
-} HPiSCSIDextTaskCompletion;
+} SwiftISCSIDextTaskCompletion;
 
 /*
  * Data transfer args (legacy GetTaskWriteData / SetTaskReadData).  Kept
@@ -387,19 +387,19 @@ typedef struct {
 typedef struct {
     uint32_t    taskTag;
     uint32_t    dataLength;
-} HPiSCSIDextTaskDataArgs;
+} SwiftISCSIDextTaskDataArgs;
 
 /* ------------------------------------------------------------------ */
 /*  Task management                                                    */
 /* ------------------------------------------------------------------ */
 
-enum HPiSCSIDextTaskMgmtFunction {
-    kHPiSCSIDextTaskMgmtAbortTask       = 0x01,
-    kHPiSCSIDextTaskMgmtAbortTaskSet    = 0x02,
-    kHPiSCSIDextTaskMgmtClearACA        = 0x03,
-    kHPiSCSIDextTaskMgmtClearTaskSet    = 0x04,
-    kHPiSCSIDextTaskMgmtLUNReset        = 0x05,
-    kHPiSCSIDextTaskMgmtTargetReset     = 0x06,
+enum SwiftISCSIDextTaskMgmtFunction {
+    kSwiftISCSIDextTaskMgmtAbortTask       = 0x01,
+    kSwiftISCSIDextTaskMgmtAbortTaskSet    = 0x02,
+    kSwiftISCSIDextTaskMgmtClearACA        = 0x03,
+    kSwiftISCSIDextTaskMgmtClearTaskSet    = 0x04,
+    kSwiftISCSIDextTaskMgmtLUNReset        = 0x05,
+    kSwiftISCSIDextTaskMgmtTargetReset     = 0x06,
 };
 
 /*
@@ -410,18 +410,18 @@ enum HPiSCSIDextTaskMgmtFunction {
  *   asyncData[1] = lun
  *   asyncData[2] = (uint64_t)function   | ((uint64_t)refTaskTag << 32)
  *
- * Total 3 scalars × 8 B = 24 B — same as sizeof(HPiSCSIDextTaskMgmtDescriptor).
+ * Total 3 scalars × 8 B = 24 B — same as sizeof(SwiftISCSIDextTaskMgmtDescriptor).
  */
 typedef struct {
     uint32_t    mgmtTag;
     uint32_t    targetId;
     uint64_t    lun;
-    uint8_t     function;       /* HPiSCSIDextTaskMgmtFunction */
+    uint8_t     function;       /* SwiftISCSIDextTaskMgmtFunction */
     uint8_t     reserved[3];
     uint32_t    refTaskTag;     /* For AbortTask: tag of task to abort */
-} HPiSCSIDextTaskMgmtDescriptor;
+} SwiftISCSIDextTaskMgmtDescriptor;
 
-enum { kHPiSCSIDextTaskMgmtAsyncSlotCount = 3 };
+enum { kSwiftISCSIDextTaskMgmtAsyncSlotCount = 3 };
 
 /*
  * Task management completion: bridge sends back to DEXT.
@@ -430,16 +430,16 @@ typedef struct {
     uint32_t    mgmtTag;
     uint8_t     response;       /* SAM task management response */
     uint8_t     reserved[3];
-} HPiSCSIDextTaskMgmtCompletion;
+} SwiftISCSIDextTaskMgmtCompletion;
 
 /*
- * VHBA stats snapshot — the output struct of the kHPiSCSIDextGetVhbaStats
+ * VHBA stats snapshot — the output struct of the kSwiftISCSIDextGetVhbaStats
  * selector.  The DEXT's User Client copies atomic counter values from
  * the VHBA's global stats block into this buffer; the bridge polls it
  * from the Settings UI driver-section refresh path.  Lock-free on both
  * sides — DEXT does std::atomic loads, bridge does plain struct copy.
  *
- * `version` is set-once to kHPiSCSIDextVhbaStatsSnapshotVersion1 and
+ * `version` is set-once to kSwiftISCSIDextVhbaStatsSnapshotVersion1 and
  * lets future fields evolve without breaking older bridges (a bridge
  * built against version 1 reads only the first version-1 fields and
  * ignores any tail bytes the DEXT writes).
@@ -447,9 +447,9 @@ typedef struct {
  * Bridge-side struct layout MUST match DEXT-side; if you add fields,
  * BUMP the version number AND keep the existing fields' offsets stable.
  */
-#define kHPiSCSIDextVhbaStatsSnapshotVersion1   1u
+#define kSwiftISCSIDextVhbaStatsSnapshotVersion1   1u
 
-typedef struct HPiSCSIDextVhbaStatsSnapshot {
+typedef struct SwiftISCSIDextVhbaStatsSnapshot {
     uint32_t    version;                    /* set-once at allocation */
     uint32_t    submissionRingCapacity;     /* set-once on init */
     uint32_t    completionRingCapacity;     /* set-once on init */
@@ -484,13 +484,13 @@ typedef struct HPiSCSIDextVhbaStatsSnapshot {
     uint32_t    completionProducerEpoch;
 
     uint32_t    reserved[8];                /* pad for future fields */
-} HPiSCSIDextVhbaStatsSnapshot;
+} SwiftISCSIDextVhbaStatsSnapshot;
 
 /*
- * 2026-04-26 refactor — HPiSCSIDextTargetInfo (the previous DEXT-internal
+ * 2026-04-26 refactor — SwiftISCSIDextTargetInfo (the previous DEXT-internal
  * per-target metadata struct) is REMOVED.  Per-target state, lock, and
- * pending queues now live on HPiSCSIDextTarget in the DEXT-internal
- * header HPiSCSIDextInternal.h.  HPiSCSIDextTarget is NOT shared with
+ * pending queues now live on SwiftISCSIDextTarget in the DEXT-internal
+ * header SwiftISCSIDextInternal.h.  SwiftISCSIDextTarget is NOT shared with
  * the bridge — it carries C++ types (std::atomic, std::unordered_map,
  * std::unique_ptr, IOLock*) that the userspace bridge cannot consume.
  */
@@ -500,7 +500,7 @@ typedef struct HPiSCSIDextVhbaStatsSnapshot {
 /* ------------------------------------------------------------------ */
 
 /*
- * HPiSCSIDextSubmissionEntry — DEXT → bridge submission descriptor.
+ * SwiftISCSIDextSubmissionEntry — DEXT → bridge submission descriptor.
  *
  * One ring carries both SCSI cmds and task-mgmt requests.  The
  * `entryType` byte discriminates: 0 = SCSI, 1 = task management.
@@ -514,37 +514,37 @@ typedef struct HPiSCSIDextVhbaStatsSnapshot {
  *
  * Wire-fixed-size; 1-byte packed; safe to memcpy.
  */
-enum HPiSCSIDextSubmissionType {
-    kHPiSCSIDextSubmissionScsi  = 0,
-    kHPiSCSIDextSubmissionMgmt  = 1,
+enum SwiftISCSIDextSubmissionType {
+    kSwiftISCSIDextSubmissionScsi  = 0,
+    kSwiftISCSIDextSubmissionMgmt  = 1,
 };
 
-typedef struct HPiSCSIDextSubmissionEntry {
-    uint8_t     entryType;          /* HPiSCSIDextSubmissionType */
-    uint8_t     dataDirection;      /* HPiSCSIDextDataDirection (SCSI only) */
+typedef struct SwiftISCSIDextSubmissionEntry {
+    uint8_t     entryType;          /* SwiftISCSIDextSubmissionType */
+    uint8_t     dataDirection;      /* SwiftISCSIDextDataDirection (SCSI only) */
     uint8_t     cdbLength;          /* SCSI only */
-    uint8_t     mgmtFunction;       /* HPiSCSIDextTaskMgmtFunction (mgmt only) */
+    uint8_t     mgmtFunction;       /* SwiftISCSIDextTaskMgmtFunction (mgmt only) */
     uint32_t    taskTag;            /* SCSI: encoded (targetId<<24)|counter; mgmt: mgmtTag */
     uint32_t    targetId;
     uint32_t    transferLength;     /* SCSI only */
     uint64_t    lun;
     uint32_t    timeoutMs;          /* SCSI only */
     uint32_t    refTaskTag;         /* mgmt: tag of task to abort, etc. */
-    uint8_t     cdb[kHPiSCSIDextMaxCDBLength]; /* SCSI only */
-} HPiSCSIDextSubmissionEntry;
+    uint8_t     cdb[kSwiftISCSIDextMaxCDBLength]; /* SCSI only */
+} SwiftISCSIDextSubmissionEntry;
 
 /*
- * HPiSCSIDextCompletionEntry — bridge → DEXT completion descriptor.
- * Wire-identical to HPiSCSIDextTaskCompletion (the existing struct
+ * SwiftISCSIDextCompletionEntry — bridge → DEXT completion descriptor.
+ * Wire-identical to SwiftISCSIDextTaskCompletion (the existing struct
  * the synchronous IOConnectCallStructMethod path uses); bridge writes
  * directly into the ring instead of issuing a per-completion MIG.
  */
-typedef HPiSCSIDextTaskCompletion HPiSCSIDextCompletionEntry;
+typedef SwiftISCSIDextTaskCompletion SwiftISCSIDextCompletionEntry;
 
 /*
  * Ring header — 64 B aligned, lives at the start of each shared
  * IOBufferMemoryDescriptor.  Entries follow at offset
- * sizeof(HPiSCSIDextRingHeader), ROUNDED UP to entryStride to
+ * sizeof(SwiftISCSIDextRingHeader), ROUNDED UP to entryStride to
  * keep entries cache-line-aligned in the array.
  *
  * Layout invariants:
@@ -568,7 +568,7 @@ typedef HPiSCSIDextTaskCompletion HPiSCSIDextCompletionEntry;
  *     Consumer fires the producer-wake selector ONLY if this is
  *     non-zero — coalesces the wake too.
  */
-typedef struct HPiSCSIDextRingHeader {
+typedef struct SwiftISCSIDextRingHeader {
     uint32_t    entryCount;         /* set-once; e.g. 2048 */
     uint32_t    entryBytes;         /* set-once; sizeof(entry) */
     uint32_t    headerBytes;        /* set-once; offset to entries[0] */
@@ -579,8 +579,8 @@ typedef struct HPiSCSIDextRingHeader {
     uint32_t    producerEpoch;      /* incremented per enqueue (atomic) */
     uint32_t    waitersWaiting;     /* producer waiters (atomic) */
     uint32_t    reserved1[7];       /* pad to 64 B */
-} HPiSCSIDextRingHeader;
+} SwiftISCSIDextRingHeader;
 
 #pragma pack(pop)
 
-#endif /* HPISCSI_DEXT_SHARED_TYPES_H */
+#endif /* SWIFTISCSI_DEXT_SHARED_TYPES_H */

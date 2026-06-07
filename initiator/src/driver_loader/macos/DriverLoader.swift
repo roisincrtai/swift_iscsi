@@ -53,7 +53,7 @@ private func detectDextBundleIdentifier() -> String {
 }
 
 private func isDextLoadedService() -> Bool {
-    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("HPiSCSIDextVHBA"))
+    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("SwiftISCSIDextVHBA"))
     if service == IO_OBJECT_NULL {
         return false
     }

@@ -1,4 +1,4 @@
-module HPiSCSICxx {
+module SwiftISCSICxx {
     // Target C++ classes
     header "../iscsi/iscsi_target.h"
     header "../iscsi/iscsi_target_session.h"

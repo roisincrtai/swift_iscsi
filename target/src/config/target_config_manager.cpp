@@ -40,7 +40,7 @@ TargetConfigManager::TargetConfigManager()
 {
     // Use platform helper for config path.
     // On macOS with sandbox ON, this automatically uses the app container.
-    // On macOS with sandbox OFF, uses ~/Documents/hpiscsi/config.
+    // On macOS with sandbox OFF, uses ~/Documents/swiftiscsi/config.
     m_configPath = platform::getConfigFilePath();
 
     initDefaults();

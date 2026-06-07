@@ -579,7 +579,7 @@ static void applySessionSettings(IscsiSession* session, const InitiatorSettings&
 
 } // namespace
 
-extern "C" void* hpiscsi_initiator_runtime_create(void) {
+extern "C" void* swiftiscsi_initiator_runtime_create(void) {
     try {
         return new InitiatorRuntime();
     } catch (...) {
@@ -587,7 +587,7 @@ extern "C" void* hpiscsi_initiator_runtime_create(void) {
     }
 }
 
-extern "C" void hpiscsi_initiator_runtime_destroy(void* handle) {
+extern "C" void swiftiscsi_initiator_runtime_destroy(void* handle) {
     if (!handle) {
         return;
     }
@@ -595,7 +595,7 @@ extern "C" void hpiscsi_initiator_runtime_destroy(void* handle) {
     delete runtime;
 }
 
-extern "C" bool hpiscsi_initiator_set_initiator_name(void* handle, const char* iqn) {
+extern "C" bool swiftiscsi_initiator_set_initiator_name(void* handle, const char* iqn) {
     if (!handle || !iqn || iqn[0] == '\0') {
         return false;
     }
@@ -611,7 +611,7 @@ extern "C" bool hpiscsi_initiator_set_initiator_name(void* handle, const char* i
     return true;
 }
 
-extern "C" bool hpiscsi_initiator_get_initiator_name(void* handle, char* iqn_buf, int iqn_buf_len) {
+extern "C" bool swiftiscsi_initiator_get_initiator_name(void* handle, char* iqn_buf, int iqn_buf_len) {
     if (!handle || !iqn_buf || iqn_buf_len <= 0) {
         return false;
     }
@@ -621,7 +621,7 @@ extern "C" bool hpiscsi_initiator_get_initiator_name(void* handle, char* iqn_buf
     return true;
 }
 
-extern "C" bool hpiscsi_initiator_get_settings(void* handle,
+extern "C" bool swiftiscsi_initiator_get_settings(void* handle,
                                                  char* iqn_buf,
                                                  int iqn_buf_len,
                                                  uint32_t* max_recv_data_segment_length,
@@ -684,7 +684,7 @@ extern "C" bool hpiscsi_initiator_get_settings(void* handle,
     return true;
 }
 
-extern "C" bool hpiscsi_initiator_set_settings(void* handle,
+extern "C" bool swiftiscsi_initiator_set_settings(void* handle,
                                                  const char* iqn,
                                                  uint32_t max_recv_data_segment_length,
                                                  uint32_t max_burst_length,
@@ -729,7 +729,7 @@ extern "C" bool hpiscsi_initiator_set_settings(void* handle,
     return true;
 }
 
-extern "C" bool hpiscsi_initiator_discover_targets(void* handle,
+extern "C" bool swiftiscsi_initiator_discover_targets(void* handle,
                                                      const char* host,
                                                      uint16_t port,
                                                      int timeout_ms,
@@ -787,7 +787,7 @@ extern "C" bool hpiscsi_initiator_discover_targets(void* handle,
     return success;
 }
 
-extern "C" int hpiscsi_initiator_get_discovered_target_count(void* handle) {
+extern "C" int swiftiscsi_initiator_get_discovered_target_count(void* handle) {
     if (!handle) {
         return 0;
     }
@@ -797,7 +797,7 @@ extern "C" int hpiscsi_initiator_get_discovered_target_count(void* handle) {
     return static_cast<int>(runtime->discoveredTargets.size());
 }
 
-extern "C" bool hpiscsi_initiator_get_discovered_target_info(void* handle,
+extern "C" bool swiftiscsi_initiator_get_discovered_target_info(void* handle,
                                                                int index,
                                                                char* target_name_buf,
                                                                int target_name_buf_len,
@@ -831,7 +831,7 @@ extern "C" bool hpiscsi_initiator_get_discovered_target_info(void* handle,
     return true;
 }
 
-extern "C" bool hpiscsi_initiator_connect_target(void* handle,
+extern "C" bool swiftiscsi_initiator_connect_target(void* handle,
                                                    const char* target_name,
                                                    const char* portal_address,
                                                    uint16_t portal_port,
@@ -932,7 +932,7 @@ extern "C" bool hpiscsi_initiator_connect_target(void* handle,
     return true;
 }
 
-extern "C" bool hpiscsi_initiator_disconnect_target(void* handle, const char* target_name) {
+extern "C" bool swiftiscsi_initiator_disconnect_target(void* handle, const char* target_name) {
     if (!handle || !target_name || target_name[0] == '\0') {
         return false;
     }
@@ -956,7 +956,7 @@ extern "C" bool hpiscsi_initiator_disconnect_target(void* handle, const char* ta
     return true;
 }
 
-extern "C" bool hpiscsi_initiator_cleanup_for_driver_uninstall(void* handle) {
+extern "C" bool swiftiscsi_initiator_cleanup_for_driver_uninstall(void* handle) {
     if (!handle) {
         return false;
     }
@@ -986,7 +986,7 @@ extern "C" bool hpiscsi_initiator_cleanup_for_driver_uninstall(void* handle) {
     return false;
 }
 
-extern "C" bool hpiscsi_initiator_clear_discovered_targets(void* handle) {
+extern "C" bool swiftiscsi_initiator_clear_discovered_targets(void* handle) {
     if (!handle) {
         return false;
     }
@@ -1025,7 +1025,7 @@ extern "C" bool hpiscsi_initiator_clear_discovered_targets(void* handle) {
 // The whole body is wrapped in a try/catch so any std::exception from
 // the C++ machinery never propagates across the C boundary into Swift
 // (which is undefined behaviour).
-extern "C" bool hpiscsi_initiator_reset_to_defaults(void* handle) {
+extern "C" bool swiftiscsi_initiator_reset_to_defaults(void* handle) {
     if (!handle) {
         return false;
     }
@@ -1106,7 +1106,7 @@ extern "C" bool hpiscsi_initiator_reset_to_defaults(void* handle) {
     }
 }
 
-extern "C" int hpiscsi_initiator_get_session_count(void* handle) {
+extern "C" int swiftiscsi_initiator_get_session_count(void* handle) {
     if (!handle) {
         return 0;
     }
@@ -1116,7 +1116,7 @@ extern "C" int hpiscsi_initiator_get_session_count(void* handle) {
     return static_cast<int>(sessions.size());
 }
 
-extern "C" bool hpiscsi_initiator_get_session_info(void* handle,
+extern "C" bool swiftiscsi_initiator_get_session_info(void* handle,
                                                      int index,
                                                      char* target_name_buf,
                                                      int target_name_buf_len,
@@ -1187,7 +1187,7 @@ extern "C" bool hpiscsi_initiator_get_session_info(void* handle,
     return true;
 }
 
-extern "C" void hpiscsi_initiator_set_log_callback(void* handle, hpiscsi_initiator_log_callback_t callback) {
+extern "C" void swiftiscsi_initiator_set_log_callback(void* handle, swiftiscsi_initiator_log_callback_t callback) {
     (void)handle;  // callback is registered on the global singleton logger
 
     if (callback == nullptr) {
@@ -1215,7 +1215,7 @@ extern "C" void hpiscsi_initiator_set_log_callback(void* handle, hpiscsi_initiat
     });
 }
 
-extern "C" bool hpiscsi_initiator_get_last_error(void* handle, char* error_buf, int error_buf_len) {
+extern "C" bool swiftiscsi_initiator_get_last_error(void* handle, char* error_buf, int error_buf_len) {
     if (!handle || !error_buf || error_buf_len <= 0) {
         return false;
     }
@@ -1243,7 +1243,7 @@ extern "C" bool hpiscsi_initiator_get_last_error(void* handle, char* error_buf, 
  * @_silgen_name + scalar passing, no bridging header).  When no
  * DEXT bridge is connected, every output is zeroed — UI shows "—".
  */
-extern "C" bool hpiscsi_initiator_get_vhba_stats(void* handle,
+extern "C" bool swiftiscsi_initiator_get_vhba_stats(void* handle,
                                                   uint32_t* out_version,
                                                   uint32_t* out_submission_capacity,
                                                   uint32_t* out_completion_capacity,
@@ -1310,7 +1310,7 @@ extern "C" bool hpiscsi_initiator_get_vhba_stats(void* handle,
         }
     }
 
-    HPiSCSIDextVhbaStatsSnapshot snap = {};
+    SwiftISCSIDextVhbaStatsSnapshot snap = {};
     bool got = false;
     for (const auto& name : targetNames) {
         SessionContext* ctx = runtime->initiator.sessionContextForTarget(name);
@@ -1350,7 +1350,7 @@ extern "C" bool hpiscsi_initiator_get_vhba_stats(void* handle,
     return true;
 }
 #else
-extern "C" bool hpiscsi_initiator_get_ring_stats(void* handle,
+extern "C" bool swiftiscsi_initiator_get_ring_stats(void* handle,
                                                   bool*     out_connected,
                                                   uint32_t* out_sub_capacity,
                                                   uint32_t* out_sub_head,

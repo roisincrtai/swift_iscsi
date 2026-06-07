@@ -1,17 +1,17 @@
 /*
- * HPiSCSIDextInternal.cpp
+ * SwiftISCSIDextInternal.cpp
  *
- * Out-of-line definitions for the types declared in HPiSCSIDextInternal.h.
+ * Out-of-line definitions for the types declared in SwiftISCSIDextInternal.h.
  *
  * Why out-of-line:
- *   The dtors for HPiSCSIDEXTVHBAPendingSCSICmd / HPiSCSIDEXTVHBAPendingMgmtCmd
- *   call `release()` on the retained members `uc` (HPiSCSIDextUserClient*),
+ *   The dtors for SwiftISCSIDEXTVHBAPendingSCSICmd / SwiftISCSIDEXTVHBAPendingMgmtCmd
+ *   call `release()` on the retained members `uc` (SwiftISCSIDextUserClient*),
  *   `completionAction` (OSAction*), and `dataBufDesc` (IOBufferMemoryDescriptor*).
- *   HPiSCSIDextUserClient is only forward-declared in HPiSCSIDextInternal.h
- *   to avoid a circular include with HPiSCSIDextUserClient.h, so the dtor
+ *   SwiftISCSIDextUserClient is only forward-declared in SwiftISCSIDextInternal.h
+ *   to avoid a circular include with SwiftISCSIDextUserClient.h, so the dtor
  *   implementation lives here where the full UC type is visible.
  *
- *   Same reasoning for HPiSCSIDextTarget::~HPiSCSIDextTarget — the
+ *   Same reasoning for SwiftISCSIDextTarget::~SwiftISCSIDextTarget — the
  *   pending maps unique_ptr<>s store cmd structs whose dtors call into UC,
  *   and the target dtor frees targetLock.
  */
@@ -22,14 +22,14 @@
 #include <DriverKit/IOBufferMemoryDescriptor.h>
 #include <DriverKit/OSAction.h>
 
-#include "HPiSCSIDextInternal.h"
-#include "HPiSCSIDextUserClient.h"
+#include "SwiftISCSIDextInternal.h"
+#include "SwiftISCSIDextUserClient.h"
 
 /* ------------------------------------------------------------------ */
-/*  HPiSCSIDEXTVHBAPendingSCSICmd dtor                                 */
+/*  SwiftISCSIDEXTVHBAPendingSCSICmd dtor                                 */
 /* ------------------------------------------------------------------ */
 
-HPiSCSIDEXTVHBAPendingSCSICmd::~HPiSCSIDEXTVHBAPendingSCSICmd()
+SwiftISCSIDEXTVHBAPendingSCSICmd::~SwiftISCSIDEXTVHBAPendingSCSICmd()
 {
     if (completionAction) {
         completionAction->release();
@@ -46,10 +46,10 @@ HPiSCSIDEXTVHBAPendingSCSICmd::~HPiSCSIDEXTVHBAPendingSCSICmd()
 }
 
 /* ------------------------------------------------------------------ */
-/*  HPiSCSIDEXTVHBAPendingMgmtCmd dtor                                 */
+/*  SwiftISCSIDEXTVHBAPendingMgmtCmd dtor                                 */
 /* ------------------------------------------------------------------ */
 
-HPiSCSIDEXTVHBAPendingMgmtCmd::~HPiSCSIDEXTVHBAPendingMgmtCmd()
+SwiftISCSIDEXTVHBAPendingMgmtCmd::~SwiftISCSIDEXTVHBAPendingMgmtCmd()
 {
     if (completionAction) {
         completionAction->release();
@@ -62,22 +62,22 @@ HPiSCSIDEXTVHBAPendingMgmtCmd::~HPiSCSIDEXTVHBAPendingMgmtCmd()
 }
 
 /* ------------------------------------------------------------------ */
-/*  HPiSCSIDextTarget ctor / dtor                                      */
+/*  SwiftISCSIDextTarget ctor / dtor                                      */
 /* ------------------------------------------------------------------ */
 
 /*
- * 2026-05-09 single-work-queue refactor: HPiSCSIDextTarget no longer
+ * 2026-05-09 single-work-queue refactor: SwiftISCSIDextTarget no longer
  * carries a per-target lock.  ALL pending-map mutations + state
  * transitions are serialised by the VHBA's work queue — see the
  * "No locks — single-work-queue serialisation" comment block in
- * HPiSCSIDextInternal.h for the architectural rationale.
+ * SwiftISCSIDextInternal.h for the architectural rationale.
  *
  * The constructor only zero-initialises atomic counters and trivial
  * fields.  No lock allocation, no failure path.
  */
-HPiSCSIDextTarget::HPiSCSIDextTarget()
+SwiftISCSIDextTarget::SwiftISCSIDextTarget()
     : refCnt(0)
-    , state(HPiSCSIDextTargetState_Stopped)
+    , state(SwiftISCSIDextTargetState_Stopped)
     , nextTaskTag(1)
     , targetId(0)
     , capacityBlocks(0)
@@ -105,11 +105,11 @@ HPiSCSIDextTarget::HPiSCSIDextTarget()
  * even cause undefined behaviour if the cmd dtors call into a UC
  * that's also being torn down).
  */
-HPiSCSIDextTarget::~HPiSCSIDextTarget()
+SwiftISCSIDextTarget::~SwiftISCSIDextTarget()
 {
     if (!pendingScsiCmds.empty() || !pendingMgmtCmds.empty()) {
         os_log(OS_LOG_DEFAULT,
-               "HPiSCSIDextTarget::~ — CONTRACT VIOLATION: target %u being "
+               "SwiftISCSIDextTarget::~ — CONTRACT VIOLATION: target %u being "
                "destroyed with non-empty pending maps (scsi=%zu mgmt=%zu); "
                "drain path was skipped or buggy. unique_ptr dtors will run "
                "and recover memory but completions for these tags are LOST.",
@@ -122,7 +122,7 @@ HPiSCSIDextTarget::~HPiSCSIDextTarget()
     }
     if (!exportedScsiMemory.empty()) {
         os_log(OS_LOG_DEFAULT,
-               "HPiSCSIDextTarget::~ — target %u releasing %zu exported "
+               "SwiftISCSIDextTarget::~ — target %u releasing %zu exported "
                "SCSI memory descriptors left after client disconnect",
                targetId,
                exportedScsiMemory.size());
@@ -134,6 +134,6 @@ HPiSCSIDextTarget::~HPiSCSIDextTarget()
         exportedScsiMemory.clear();
     }
     /* No targetLock to free — the single-work-queue refactor removed
-     * all DEXT-internal locks.  See HPiSCSIDextInternal.h "No locks
+     * all DEXT-internal locks.  See SwiftISCSIDextInternal.h "No locks
      * — single-work-queue serialisation" comment block. */
 }

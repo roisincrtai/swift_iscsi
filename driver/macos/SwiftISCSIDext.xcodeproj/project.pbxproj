@@ -7,23 +7,23 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		AA0001 /* HPiSCSIDextVHBA.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BB0001 /* HPiSCSIDextVHBA.cpp */; };
-		AA0002 /* HPiSCSIDextUserClient.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BB0002 /* HPiSCSIDextUserClient.cpp */; };
-		AA0003 /* HPiSCSIDextVHBA.iig in Sources */ = {isa = PBXBuildFile; fileRef = BB0003 /* HPiSCSIDextVHBA.iig */; };
-		AA0004 /* HPiSCSIDextUserClient.iig in Sources */ = {isa = PBXBuildFile; fileRef = BB0004 /* HPiSCSIDextUserClient.iig */; };
-		AA0005 /* HPiSCSIDextInternal.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BB0008 /* HPiSCSIDextInternal.cpp */; };
+		AA0001 /* SwiftISCSIDextVHBA.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BB0001 /* SwiftISCSIDextVHBA.cpp */; };
+		AA0002 /* SwiftISCSIDextUserClient.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BB0002 /* SwiftISCSIDextUserClient.cpp */; };
+		AA0003 /* SwiftISCSIDextVHBA.iig in Sources */ = {isa = PBXBuildFile; fileRef = BB0003 /* SwiftISCSIDextVHBA.iig */; };
+		AA0004 /* SwiftISCSIDextUserClient.iig in Sources */ = {isa = PBXBuildFile; fileRef = BB0004 /* SwiftISCSIDextUserClient.iig */; };
+		AA0005 /* SwiftISCSIDextInternal.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BB0008 /* SwiftISCSIDextInternal.cpp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		BB0001 /* HPiSCSIDextVHBA.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = HPiSCSIDextVHBA.cpp; sourceTree = "<group>"; };
-		BB0002 /* HPiSCSIDextUserClient.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = HPiSCSIDextUserClient.cpp; sourceTree = "<group>"; };
-		BB0003 /* HPiSCSIDextVHBA.iig */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.iig; path = HPiSCSIDextVHBA.iig; sourceTree = "<group>"; };
-		BB0004 /* HPiSCSIDextUserClient.iig */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.iig; path = HPiSCSIDextUserClient.iig; sourceTree = "<group>"; };
-		BB0005 /* HPiSCSIDextSharedTypes.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HPiSCSIDextSharedTypes.h; sourceTree = "<group>"; };
+		BB0001 /* SwiftISCSIDextVHBA.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = SwiftISCSIDextVHBA.cpp; sourceTree = "<group>"; };
+		BB0002 /* SwiftISCSIDextUserClient.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = SwiftISCSIDextUserClient.cpp; sourceTree = "<group>"; };
+		BB0003 /* SwiftISCSIDextVHBA.iig */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.iig; path = SwiftISCSIDextVHBA.iig; sourceTree = "<group>"; };
+		BB0004 /* SwiftISCSIDextUserClient.iig */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.iig; path = SwiftISCSIDextUserClient.iig; sourceTree = "<group>"; };
+		BB0005 /* SwiftISCSIDextSharedTypes.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SwiftISCSIDextSharedTypes.h; sourceTree = "<group>"; };
 		BB0006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		BB0007 /* HPiSCSIDext.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = HPiSCSIDext.entitlements; sourceTree = "<group>"; };
-		BB0008 /* HPiSCSIDextInternal.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = HPiSCSIDextInternal.cpp; sourceTree = "<group>"; };
-		BB0009 /* HPiSCSIDextInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = HPiSCSIDextInternal.h; sourceTree = "<group>"; };
+		BB0007 /* SwiftISCSIDext.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SwiftISCSIDext.entitlements; sourceTree = "<group>"; };
+		BB0008 /* SwiftISCSIDextInternal.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = SwiftISCSIDextInternal.cpp; sourceTree = "<group>"; };
+		BB0009 /* SwiftISCSIDextInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SwiftISCSIDextInternal.h; sourceTree = "<group>"; };
 		BB9001 /* com.swiftiscsi.initiator.dext.vhba.dext */ = {isa = PBXFileReference; explicitFileType = "wrapper.driver-extension"; includeInIndex = 0; path = com.swiftiscsi.initiator.dext.vhba.dext; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -31,25 +31,25 @@
 		CC0001 = {
 			isa = PBXGroup;
 			children = (
-				CC0002 /* HPiSCSIDext */,
+				CC0002 /* SwiftISCSIDext */,
 				CC0003 /* Products */,
 			);
 			sourceTree = "<group>";
 		};
-		CC0002 /* HPiSCSIDext */ = {
+		CC0002 /* SwiftISCSIDext */ = {
 			isa = PBXGroup;
 			children = (
-				BB0005 /* HPiSCSIDextSharedTypes.h */,
-				BB0009 /* HPiSCSIDextInternal.h */,
-				BB0008 /* HPiSCSIDextInternal.cpp */,
-				BB0003 /* HPiSCSIDextVHBA.iig */,
-				BB0001 /* HPiSCSIDextVHBA.cpp */,
-				BB0004 /* HPiSCSIDextUserClient.iig */,
-				BB0002 /* HPiSCSIDextUserClient.cpp */,
+				BB0005 /* SwiftISCSIDextSharedTypes.h */,
+				BB0009 /* SwiftISCSIDextInternal.h */,
+				BB0008 /* SwiftISCSIDextInternal.cpp */,
+				BB0003 /* SwiftISCSIDextVHBA.iig */,
+				BB0001 /* SwiftISCSIDextVHBA.cpp */,
+				BB0004 /* SwiftISCSIDextUserClient.iig */,
+				BB0002 /* SwiftISCSIDextUserClient.cpp */,
 				BB0006 /* Info.plist */,
-				BB0007 /* HPiSCSIDext.entitlements */,
+				BB0007 /* SwiftISCSIDext.entitlements */,
 			);
-			path = HPiSCSIDext;
+			path = SwiftISCSIDext;
 			sourceTree = "<group>";
 		};
 		CC0003 /* Products */ = {
@@ -63,9 +63,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		DD0001 /* HPiSCSIDext */ = {
+		DD0001 /* SwiftISCSIDext */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = EE0003 /* Build configuration list for PBXNativeTarget "HPiSCSIDext" */;
+			buildConfigurationList = EE0003 /* Build configuration list for PBXNativeTarget "SwiftISCSIDext" */;
 			buildPhases = (
 				DD0002 /* Sources */,
 			);
@@ -73,8 +73,8 @@
 			);
 			dependencies = (
 			);
-			name = HPiSCSIDext;
-			productName = HPiSCSIDext;
+			name = SwiftISCSIDext;
+			productName = SwiftISCSIDext;
 			productReference = BB9001 /* com.swiftiscsi.initiator.dext.vhba.dext */;
 			productType = "com.apple.product-type.driver-extension";
 		};
@@ -87,7 +87,7 @@
 				BuildIndependentTargetsInParallel = 1;
 				LastUpgradeCheck = 1540;
 			};
-			buildConfigurationList = EE0001 /* Build configuration list for PBXProject "HPiSCSIDext" */;
+			buildConfigurationList = EE0001 /* Build configuration list for PBXProject "SwiftISCSIDext" */;
 			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
@@ -100,7 +100,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				DD0001 /* HPiSCSIDext */,
+				DD0001 /* SwiftISCSIDext */,
 			);
 		};
 /* End PBXProject section */
@@ -110,11 +110,11 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AA0003 /* HPiSCSIDextVHBA.iig in Sources */,
-				AA0004 /* HPiSCSIDextUserClient.iig in Sources */,
-				AA0001 /* HPiSCSIDextVHBA.cpp in Sources */,
-				AA0002 /* HPiSCSIDextUserClient.cpp in Sources */,
-				AA0005 /* HPiSCSIDextInternal.cpp in Sources */,
+				AA0003 /* SwiftISCSIDextVHBA.iig in Sources */,
+				AA0004 /* SwiftISCSIDextUserClient.iig in Sources */,
+				AA0001 /* SwiftISCSIDextVHBA.cpp in Sources */,
+				AA0002 /* SwiftISCSIDextUserClient.cpp in Sources */,
+				AA0005 /* SwiftISCSIDextInternal.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -226,7 +226,7 @@
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
-				CODE_SIGN_ENTITLEMENTS = HPiSCSIDext/HPiSCSIDext.entitlements;
+				CODE_SIGN_ENTITLEMENTS = SwiftISCSIDext/SwiftISCSIDext.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = TEAMID;
@@ -238,7 +238,7 @@
 				ENABLE_RESOURCE_ACCESS_CONTACTS = NO;
 				ENABLE_RESOURCE_ACCESS_LOCATION = NO;
 				ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY = NO;
-				INFOPLIST_FILE = HPiSCSIDext/Info.plist;
+				INFOPLIST_FILE = SwiftISCSIDext/Info.plist;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SCSIControllerDriverKit,
@@ -262,7 +262,7 @@
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
-				CODE_SIGN_ENTITLEMENTS = HPiSCSIDext/HPiSCSIDext.entitlements;
+				CODE_SIGN_ENTITLEMENTS = SwiftISCSIDext/SwiftISCSIDext.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = TEAMID;
@@ -274,7 +274,7 @@
 				ENABLE_RESOURCE_ACCESS_CONTACTS = NO;
 				ENABLE_RESOURCE_ACCESS_LOCATION = NO;
 				ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY = NO;
-				INFOPLIST_FILE = HPiSCSIDext/Info.plist;
+				INFOPLIST_FILE = SwiftISCSIDext/Info.plist;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SCSIControllerDriverKit,
@@ -295,7 +295,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		EE0001 /* Build configuration list for PBXProject "HPiSCSIDext" */ = {
+		EE0001 /* Build configuration list for PBXProject "SwiftISCSIDext" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				EE0004 /* Debug */,
@@ -304,7 +304,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		EE0003 /* Build configuration list for PBXNativeTarget "HPiSCSIDext" */ = {
+		EE0003 /* Build configuration list for PBXNativeTarget "SwiftISCSIDext" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				EE0006 /* Debug */,

@@ -30,7 +30,7 @@ struct WindowAccessor: NSViewRepresentable {
     }
 }
 
-final class HPiSCSIMenuController: NSObject, NSApplicationDelegate {
+final class SwiftISCSIMenuController: NSObject, NSApplicationDelegate {
     weak var viewModel: TargetViewModel?
     private let mainWindowCloseDelegate = MainWindowCloseDelegate()
 
@@ -43,7 +43,7 @@ final class HPiSCSIMenuController: NSObject, NSApplicationDelegate {
     }
 
     func configureMainWindow(_ window: NSWindow) {
-        window.identifier = NSUserInterfaceItemIdentifier("HPiSCSIMainWindow")
+        window.identifier = NSUserInterfaceItemIdentifier("SwiftISCSIMainWindow")
         if window.delegate !== mainWindowCloseDelegate {
             window.delegate = mainWindowCloseDelegate
         }
@@ -115,8 +115,8 @@ final class HPiSCSIMenuController: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct HPiSCSITargetApp: App {
-    @NSApplicationDelegateAdaptor(HPiSCSIMenuController.self) private var menuController
+struct SwiftISCSITargetApp: App {
+    @NSApplicationDelegateAdaptor(SwiftISCSIMenuController.self) private var menuController
     @StateObject private var viewModel = TargetViewModel()
 
     var body: some Scene {

@@ -15,7 +15,7 @@ struct DiscoverDialogView: View {
 
     var body: some View {
         let trimmedHost = state.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isValidHost = hpiscsiIsValidIPAddress(trimmedHost)
+        let isValidHost = swiftiscsiIsValidIPAddress(trimmedHost)
 
         VStack(alignment: .leading, spacing: 14) {
             GroupBox("Portal Address") {
@@ -30,7 +30,7 @@ struct DiscoverDialogView: View {
                             .frame(width: 100)
                     }
                 }
-                .font(hpiscsiUnifiedListFont)
+                .font(swiftiscsiUnifiedListFont)
 
                 if !trimmedHost.isEmpty && !isValidHost {
                     Text("Enter a valid IPv4 or IPv6 address.")
@@ -47,7 +47,7 @@ struct DiscoverDialogView: View {
                         SecureField("CHAP secret", text: $state.chapSecret)
                     }
                 }
-                .font(hpiscsiUnifiedListFont)
+                .font(swiftiscsiUnifiedListFont)
             }
 
             HStack {

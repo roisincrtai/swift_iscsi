@@ -22,7 +22,7 @@
 //     just buffer or drop without side effects.
 //
 // macOS note: DNSServiceRegister under the app sandbox requires the
-// com.apple.security.network.server entitlement, which HPiSCSI-Target has.
+// com.apple.security.network.server entitlement, which SwiftISCSI-Target has.
 // No Info.plist key is required for publishing (NSBonjourServices is only
 // needed for browsing).  macOS 15+ Local Network privacy prompt is covered by
 // NSLocalNetworkUsageDescription in the target's Info.plist.

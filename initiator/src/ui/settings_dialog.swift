@@ -227,7 +227,7 @@ struct SettingsDialogView: View {
                 if !controller.lastErrorText.isEmpty {
                     Text(controller.lastErrorText)
                         .foregroundStyle(.red)
-                        .font(hpiscsiUnifiedListFont)
+                        .font(swiftiscsiUnifiedListFont)
                         .padding(.top, 2)
                 }
             }

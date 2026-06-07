@@ -305,7 +305,7 @@ struct CreateDiskSheet: View {
         if vdFilePath.isEmpty {
             let timestamp = Int(Date().timeIntervalSince1970)
             let home = FileManager.default.homeDirectoryForCurrentUser.path
-            vdFilePath = "\(home)/Documents/hpiscsi/virtual_disk/vdisk_\(timestamp).img"
+            vdFilePath = "\(home)/Documents/swiftiscsi/virtual_disk/vdisk_\(timestamp).img"
         }
         if selectedType == .cdrom {
             blockSize = "2048"

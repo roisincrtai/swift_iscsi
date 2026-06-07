@@ -70,7 +70,7 @@ set(TARGET_SWIFT_SOURCES
     src/bridge/SessionManager.swift
 
     # App entry + main layout (port of target_mainwindow)
-    src/ui/HPiSCSITargetApp.swift
+    src/ui/SwiftISCSITargetApp.swift
     src/ui/ContentView.swift
     src/ui/TargetViewModel.swift
 
@@ -112,7 +112,7 @@ set(TARGET_SWIFT_SOURCES
 
 if(APPLE)
     # App icon resource
-    set(APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/hpiscsi_target.icns")
+    set(APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/swiftiscsi_target.icns")
     set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
     set(APP_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/../license.txt")
     set_source_files_properties(${APP_LICENSE} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
@@ -126,7 +126,7 @@ if(APPLE)
     )
 
     # macOS: App bundle with Swift UI + C++ core
-    add_executable(HPiSCSI-Target MACOSX_BUNDLE
+    add_executable(SwiftISCSI-Target MACOSX_BUNDLE
         ${TARGET_CPP_SOURCES}
         ${TARGET_SWIFT_SOURCES}
         ${APP_ICON}
@@ -134,7 +134,7 @@ if(APPLE)
     )
 else()
     # Linux/Windows: Headless C++ server (no Swift, no UI)
-    add_executable(HPiSCSI-Target
+    add_executable(SwiftISCSI-Target
         ${TARGET_CPP_SOURCES}
         # No Foundation outside Apple — target config save/load becomes a
         # no-op and TargetConfigManager always starts from in-memory defaults.
@@ -147,9 +147,9 @@ endif()
 # Compile settings
 # ============================================================================
 
-target_compile_features(HPiSCSI-Target PRIVATE cxx_std_17)
+target_compile_features(SwiftISCSI-Target PRIVATE cxx_std_17)
 
-target_include_directories(HPiSCSI-Target PRIVATE
+target_include_directories(SwiftISCSI-Target PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     src
     src/bonjour
@@ -164,7 +164,7 @@ target_include_directories(HPiSCSI-Target PRIVATE
 )
 
 # Link against shared iSCSI library
-target_link_libraries(HPiSCSI-Target PRIVATE iscsi_shared)
+target_link_libraries(SwiftISCSI-Target PRIVATE iscsi_shared)
 
 # ============================================================================
 # Platform-specific settings
@@ -172,7 +172,7 @@ target_link_libraries(HPiSCSI-Target PRIVATE iscsi_shared)
 
 if(APPLE)
     # macOS frameworks
-    target_link_libraries(HPiSCSI-Target PUBLIC
+    target_link_libraries(SwiftISCSI-Target PUBLIC
         "-framework Foundation"
         "-framework AppKit"
         "-framework SwiftUI"
@@ -181,15 +181,15 @@ if(APPLE)
     )
 
     # Suppress duplicate libc++ linker noise from mixed Swift/C++ link steps.
-    target_link_options(HPiSCSI-Target PRIVATE "-Wl,-no_warn_duplicate_libraries")
+    target_link_options(SwiftISCSI-Target PRIVATE "-Wl,-no_warn_duplicate_libraries")
 
     # Swift module name
-    set_target_properties(HPiSCSI-Target PROPERTIES
-        Swift_MODULE_NAME HPiSCSITarget
+    set_target_properties(SwiftISCSI-Target PROPERTIES
+        Swift_MODULE_NAME SwiftISCSITarget
     )
 
     # macOS app bundle + Swift/C++ interop
-    set_target_properties(HPiSCSI-Target PROPERTIES
+    set_target_properties(SwiftISCSI-Target PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_FRAMEWORK_IDENTIFIER "com.swiftiscsi.target"
         OUTPUT_NAME "Swift iSCSI Target"
@@ -206,12 +206,12 @@ if(APPLE)
     )
 
     # Entitlements — sandbox OFF (matches Qt reference)
-    set_target_properties(HPiSCSI-Target PROPERTIES
-        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/HPiSCSI-Target.entitlements"
+    set_target_properties(SwiftISCSI-Target PROPERTIES
+        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/SwiftISCSI-Target.entitlements"
     )
 
     # Keep build/unsigned truly unsigned; deployment signing is handled by macdeploy.sh.
-    set_target_properties(HPiSCSI-Target PROPERTIES
+    set_target_properties(SwiftISCSI-Target PROPERTIES
         XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
         XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "NO"
         XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-"
@@ -220,15 +220,15 @@ if(APPLE)
 else()
     # Linux/Windows: pthreads
     find_package(Threads REQUIRED)
-    target_link_libraries(HPiSCSI-Target PRIVATE Threads::Threads)
+    target_link_libraries(SwiftISCSI-Target PRIVATE Threads::Threads)
 
     if(WIN32)
-        target_link_libraries(HPiSCSI-Target PRIVATE ws2_32 wsock32)
+        target_link_libraries(SwiftISCSI-Target PRIVATE ws2_32 wsock32)
     endif()
 endif()
 
 # Output location (set per-config for Xcode multi-config generator)
-set_target_properties(HPiSCSI-Target PROPERTIES
+set_target_properties(SwiftISCSI-Target PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${BUILD_OUTPUT_ROOT}/unsigned"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${BUILD_OUTPUT_ROOT}/unsigned"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${BUILD_OUTPUT_ROOT}/unsigned"
@@ -274,7 +274,7 @@ if(APPLE)
     # auto-detected or user-specified identity, and creates DMG.
     # Mirrors Qt macdeploy.sh deploy_app() flow.
     add_custom_target(sign
-        DEPENDS HPiSCSI-Target
+        DEPENDS SwiftISCSI-Target
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_APP}"
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_BIN}"
         COMMAND /bin/rm -rf "${UNSIGNED_APP}/Contents/_CodeSignature"
@@ -290,7 +290,7 @@ if(APPLE)
     add_custom_target(deploy DEPENDS dmg)
 
     # --- Auto-deploy: POST_BUILD runs sign + DMG after every build ---
-    add_custom_command(TARGET HPiSCSI-Target POST_BUILD
+    add_custom_command(TARGET SwiftISCSI-Target POST_BUILD
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_APP}"
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_BIN}"
         COMMAND /bin/rm -rf "${UNSIGNED_APP}/Contents/_CodeSignature"

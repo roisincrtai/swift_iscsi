@@ -1,7 +1,7 @@
 /*
- * HPiSCSIDextVHBA.iig
+ * SwiftISCSIDextVHBA.iig
  *
- * DriverKit SCSI HBA — userspace equivalent of HPiSCSIVirtualHBA (kext).
+ * DriverKit SCSI HBA — userspace equivalent of SwiftISCSIVirtualHBA (kext).
  *
  * Subclasses IOUserSCSIParallelInterfaceController to present iSCSI targets
  * as native SCSI devices. Same "thin relay" architecture as the kext:
@@ -16,14 +16,14 @@
  * Single-personality architecture (Apple NullDriver pattern):
  *   VHBA matches IOUserResources directly (no FakeHW nub).
  *   IOClass = IOUserSCSIParallelInterfaceController (kernel proxy)
- *   IOUserClass = HPiSCSIDextVHBA (this class)
+ *   IOUserClass = SwiftISCSIDextVHBA (this class)
  *
  * UserClient:
  *   Specified via UserClientProperties in Info.plist
- *   (IOClass=IOUserUserClient, IOUserClass=HPiSCSIDextUserClient).
+ *   (IOClass=IOUserUserClient, IOUserClass=SwiftISCSIDextUserClient).
  *   When the app calls IOServiceOpen(), NewUserClient is called which
  *   uses Create(this, "UserClientProperties", &client) to instantiate
- *   HPiSCSIDextUserClient (per NullDriver pattern).
+ *   SwiftISCSIDextUserClient (per NullDriver pattern).
  *
  * Dispatch queues (3-queue model per Apple recommendation):
  *   1. Default Queue — kernel→DEXT callbacks (UserProcessParallelTask,
@@ -38,23 +38,23 @@
  *   with a filled SCSIUserParallelResponse struct.
  */
 
-#ifndef HPiSCSIDextVHBA_iig
-#define HPiSCSIDextVHBA_iig
+#ifndef SwiftISCSIDextVHBA_iig
+#define SwiftISCSIDextVHBA_iig
 
 #include <Availability.h>
 #include <DriverKit/IOService.iig>
 #include <SCSIControllerDriverKit/IOUserSCSIParallelInterfaceController.iig>
 
 /*
- * Shared types (selectors, snapshot struct).  HPiSCSIDextVhbaStatsSnapshot
+ * Shared types (selectors, snapshot struct).  SwiftISCSIDextVhbaStatsSnapshot
  * is referenced below by the LOCALONLY fillVhbaStats helper, so the
  * iig parser needs to see its definition.
  */
-#include "HPiSCSIDextSharedTypes.h"
+#include "SwiftISCSIDextSharedTypes.h"
 
-class HPiSCSIDextUserClient;
+class SwiftISCSIDextUserClient;
 
-class HPiSCSIDextVHBA : public IOUserSCSIParallelInterfaceController
+class SwiftISCSIDextVHBA : public IOUserSCSIParallelInterfaceController
 {
 public:
 
@@ -73,7 +73,7 @@ public:
      * @brief Create a UserClient when the app calls IOServiceOpen().
      *
      * Per NullDriver pattern: calls Create(this, "UserClientProperties", &client)
-     * to instantiate HPiSCSIDextUserClient from the UserClientProperties dict
+     * to instantiate SwiftISCSIDextUserClient from the UserClientProperties dict
      * in Info.plist.
      */
     virtual kern_return_t
@@ -227,7 +227,7 @@ public:
      * The UserClient (created via UserClientProperties) uses this to reach
      * the HBA for ExternalMethod dispatch and shared memory access.
      */
-    static HPiSCSIDextVHBA *
+    static SwiftISCSIDextVHBA *
     sharedInstance() LOCALONLY;
 
     /* ---------- UserClient interface (LOCALONLY) ---------- */
@@ -237,10 +237,10 @@ public:
      * Multiple clients can be attached concurrently (one per iSCSI target).
      */
     uint32_t
-    attachUserClient(HPiSCSIDextUserClient * client) LOCALONLY;
+    attachUserClient(SwiftISCSIDextUserClient * client) LOCALONLY;
 
     void
-    detachUserClient(HPiSCSIDextUserClient * client) LOCALONLY;
+    detachUserClient(SwiftISCSIDextUserClient * client) LOCALONLY;
 
     /*!
      * @brief Create a SCSI target on the HBA, owned by the given client.
@@ -249,11 +249,11 @@ public:
      */
     kern_return_t
     userCreateTarget(const void * args, uint32_t argsSize,
-                     HPiSCSIDextUserClient * client) LOCALONLY;
+                     SwiftISCSIDextUserClient * client) LOCALONLY;
 
     kern_return_t
     userRemoveTarget(uint32_t targetId,
-                     HPiSCSIDextUserClient * client) LOCALONLY;
+                     SwiftISCSIDextUserClient * client) LOCALONLY;
 
     /*!
      * @brief Complete a SCSI parallel task via the framework.
@@ -283,12 +283,12 @@ public:
     /*!
      * @brief Get a borrowed reference to the VHBA's interruptQueue.
      *
-     * Used by HPiSCSIDextUserClient::completeTaskFromApp to schedule
+     * Used by SwiftISCSIDextUserClient::completeTaskFromApp to schedule
      * the per-task IOMD release on interruptQueue (NOT ringQueue),
      * keeping the IOMD's free path (which unblocks BSD's vnode
      * waiters) off the completion-ring drain loop.  See the
      * "IOMD-release-on-correct-queue" tombstone in
-     * HPiSCSIDextUserClient.cpp::completeTaskFromApp for full
+     * SwiftISCSIDextUserClient.cpp::completeTaskFromApp for full
      * rationale.
      *
      * Returns a borrowed pointer (no retain).  Lifetime is bounded
@@ -307,7 +307,7 @@ public:
      * GetWorkQueue().  ALL DEXT-internal state-mutating work runs on
      * this queue.  UC entry points (ExternalMethod,
      * CopyClientMemoryForType) DispatchSync onto it to serialise with
-     * VHBA's framework callbacks.  See HPiSCSIDextInternal.h
+     * VHBA's framework callbacks.  See SwiftISCSIDextInternal.h
      * "No locks — single-work-queue serialisation" for the
      * architecture.
      */
@@ -317,7 +317,7 @@ public:
     /*!
      * @brief Clear an orphaned target's slot.
      *
-     * Called by HPiSCSIDextUserClient::free when a UC is being torn
+     * Called by SwiftISCSIDextUserClient::free when a UC is being torn
      * down without going through the explicit RemoveTarget path —
      * the UC has already drained the pending maps and transitioned
      * the target to Draining.  This method just clears the VHBA's
@@ -326,18 +326,18 @@ public:
      * responsible for waiting on refCnt and deleting the target.
      */
     void
-    detachOrphanedTarget(struct HPiSCSIDextTarget * t) LOCALONLY;
+    detachOrphanedTarget(struct SwiftISCSIDextTarget * t) LOCALONLY;
 
     /*!
      * @brief Allocate the submission + completion ring buffers and
      *        their DEXT-side mappings.
      *
      * Called from UserInitializeController_Impl.  Each ring is an
-     * IOBufferMemoryDescriptor sized for kHPiSCSIDextRingHeader +
+     * IOBufferMemoryDescriptor sized for kSwiftISCSIDextRingHeader +
      * (entries × entryBytes) and mapped via CreateMapping.  The
      * bridge maps the same IOMDs via IOConnectMapMemory64
-     * (memoryType = kHPiSCSIDextMemSubmissionRing /
-     * kHPiSCSIDextMemCompletionRing) — the UserClient's
+     * (memoryType = kSwiftISCSIDextMemSubmissionRing /
+     * kSwiftISCSIDextMemCompletionRing) — the UserClient's
      * CopyClientMemoryForType_Impl returns the right IOMD per type.
      */
     kern_return_t
@@ -360,7 +360,7 @@ public:
     /*!
      * @brief MIG-thread entry that dispatches drainCompletionRing
      * onto ringQueue.  Called from the UC's ExternalMethod handler
-     * for kHPiSCSIDextWakeCompletionDrainer (selector 13).  Returns
+     * for kSwiftISCSIDextWakeCompletionDrainer (selector 13).  Returns
      * immediately so the bridge's IOConnectCallScalarMethod
      * round-trip completes promptly.
      */
@@ -372,22 +372,22 @@ public:
      * via IOLockWakeup(scsiCmdWaitLock, &scsiCmdWaitChan, true).
      * The third arg is "wakeAll" — wake every blocked thread.
      * Called from the UC's ExternalMethod handler for
-     * kHPiSCSIDextWakeSubmissionProducers (selector 14).
+     * kSwiftISCSIDextWakeSubmissionProducers (selector 14).
      */
     void
     wakeSubmissionProducers() LOCALONLY;
 
     /*!
-     * @brief Fill an HPiSCSIDextVhbaStatsSnapshot output buffer from
+     * @brief Fill an SwiftISCSIDextVhbaStatsSnapshot output buffer from
      * the VHBA's atomic stats counters.  Called from the UC's
-     * ExternalMethod handler for kHPiSCSIDextGetVhbaStats (selector 17).
+     * ExternalMethod handler for kSwiftISCSIDextGetVhbaStats (selector 17).
      *
      * Implementation is just std::atomic loads + ring-header atomic
      * reads — no IOLock taken, no contention with the I/O hot path.
      * Stats live in vhba ivars as std::atomic, so reads are non-blocking.
      */
     void
-    fillVhbaStats(HPiSCSIDextVhbaStatsSnapshot * out) LOCALONLY;
+    fillVhbaStats(SwiftISCSIDextVhbaStatsSnapshot * out) LOCALONLY;
 
     /*!
      * @brief Atomic stats helpers — UC calls these from postTask /
@@ -414,12 +414,12 @@ public:
      * @brief Drain the bridge → DEXT completion ring.
      *
      * Called from the UC's ExternalMethod handler for
-     * kHPiSCSIDextWakeCompletionDrainer (selector 13).  The handler
+     * kSwiftISCSIDextWakeCompletionDrainer (selector 13).  The handler
      * dispatches this onto ivars->ringQueue (NOT the MIG thread).
      *
      * Sets completionHdr->drainerRunning = 1, dequeues
-     * HPiSCSIDextCompletionEntry from completionEntries[tail %
-     * entryCount] until head == tail OR kHPiSCSIDextDrainBatchSize
+     * SwiftISCSIDextCompletionEntry from completionEntries[tail %
+     * entryCount] until head == tail OR kSwiftISCSIDextDrainBatchSize
      * entries drained.  For each entry: decode targetId from
      * tag, look up target in VHBA's slot, retain target, call
      * the target's UC's completeTaskFromApp, release target.
@@ -438,13 +438,13 @@ public:
      * @brief Submit an entry into the DEXT → bridge submission ring.
      *
      * Called from the UC's enqueueTask / enqueueTaskMgmt.  The
-     * entry is wire-flat HPiSCSIDextSubmissionEntry (entryType
+     * entry is wire-flat SwiftISCSIDextSubmissionEntry (entryType
      * field discriminates SCSI vs mgmt).  Producer protocol:
      *
      *   1. Lock scsiCmdWaitLock.
      *   2. Re-check head - tail < entryCount; if full, increment
      *      waitersWaiting, IOLockSleep on (lock, &scsiCmdWaitChan)
-     *      until kHPiSCSIDextWakeSubmissionProducers wakes us.
+     *      until kSwiftISCSIDextWakeSubmissionProducers wakes us.
      *   3. Write entry into submissionEntries[head % entryCount].
      *   4. Bump head atomically; bump producerEpoch.
      *   5. Snapshot drainerRunning; unlock.
@@ -457,7 +457,7 @@ public:
      * the wake (if needed) has been fired.
      */
     kern_return_t
-    submitToRing(const struct HPiSCSIDextSubmissionEntry * entry) LOCALONLY;
+    submitToRing(const struct SwiftISCSIDextSubmissionEntry * entry) LOCALONLY;
 
     /*!
      * @brief Register the OSAction the DEXT fires after draining
@@ -467,7 +467,7 @@ public:
      * VHBA itself does not inherit from IOUserClient).
      */
     void
-    setCompletionDrainedAction(HPiSCSIDextUserClient * uc,
+    setCompletionDrainedAction(SwiftISCSIDextUserClient * uc,
                                OSAction * action) LOCALONLY;
 
     /*!
@@ -476,7 +476,7 @@ public:
      * UC-routing rationale as setCompletionDrainedAction.
      */
     void
-    setSubmissionDrainedAction(HPiSCSIDextUserClient * uc,
+    setSubmissionDrainedAction(SwiftISCSIDextUserClient * uc,
                                OSAction * action) LOCALONLY;
 
     /*!
@@ -486,11 +486,11 @@ public:
      * unmapped before completion is posted.
      */
     void
-    setTaskCompletedAction(HPiSCSIDextUserClient * uc,
+    setTaskCompletedAction(SwiftISCSIDextUserClient * uc,
                            OSAction * action) LOCALONLY;
 
     void
     notifyTaskCompleted(uint32_t taskTag) LOCALONLY;
 };
 
-#endif /* HPiSCSIDextVHBA_iig */
+#endif /* SwiftISCSIDextVHBA_iig */

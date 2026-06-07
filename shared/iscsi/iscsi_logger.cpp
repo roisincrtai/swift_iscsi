@@ -46,7 +46,7 @@ void IscsiLogger::log(LogLevel level, const std::string& category, const std::st
         }
     }
     // Also print to stderr so launching the binary from a terminal (e.g.
-    // `./HPiSCSI-Initiator.app/Contents/MacOS/HPiSCSI-Initiator`) shows
+    // `./SwiftISCSI-Initiator.app/Contents/MacOS/SwiftISCSI-Initiator`) shows
     // logs live in that terminal, AND so launches from Finder/Dock
     // surface them via the unified macOS system log (Console.app filtered
     // by the process name).  Subject to the same `m_minLevel` filter that
