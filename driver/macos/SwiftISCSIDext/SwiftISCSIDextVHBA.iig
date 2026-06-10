@@ -200,12 +200,21 @@ public:
         uint32_t *      uniqueTaskID) override;
 
     /*
-     * Bundled task APIs — we opt out by returning kIOReturnUnsupported from
+     * Bundled task APIs — we opt out by returning kIOReturnError
+     * (the documented "kIOReturnFailure" opt-out; 2026-06-10 fix) from
      * UserMapBundledParallelTaskCommandAndResponseBuffers, so the framework
      * uses UserProcessParallelTask instead.
      *
+     * DEFENSIVE CONTRACT (2026-06-10 mount-hang fix): even though we opt
+     * out, UserMapBundled... retains + maps both shared buffers, and
+     * UserProcessBundledParallelTasks completes EVERY received slot with
+     * a DeliveryFailure response instead of leaking slot ownership.  The
+     * previous stub returned zero slots — any task the closed glue routed
+     * here stayed outstanding forever and wedged system I/O (rings empty,
+     * TUR alive).  Log token: BUNDLED-UNEXPECTED.
+     *
      * NOTE: For higher performance, consider migrating to bundled tasks
-     * in the future per DTS guidance (UserProcessBundledParallelTasks
+     * for real in the future per DTS guidance (UserProcessBundledParallelTasks
      * allows parallel I/O and buffer reuse).
      */
     virtual kern_return_t

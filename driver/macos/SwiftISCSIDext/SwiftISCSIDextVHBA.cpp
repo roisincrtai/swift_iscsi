@@ -329,6 +329,35 @@ struct SwiftISCSIDextVHBA_IVars {
     SwiftISCSIDextUserClient      *primaryUC = nullptr;
 
     /* ------------------------------------------------------------------ */
+    /*  Bundled-task defensive state (2026-06-10 mount-hang fix)           */
+    /* ------------------------------------------------------------------ */
+    /*
+     * We OPT OUT of bundled mode (UserMapBundledParallelTaskCommandAnd-
+     * ResponseBuffers returns a failure code), but we still RETAIN and
+     * MAP the framework-provided shared command/response buffers so the
+     * defensive UserProcessBundledParallelTasks handler can populate
+     * proper DeliveryFailure responses and hand slot ownership back if
+     * the closed kernel glue ever routes tasks to the bundled entry
+     * point regardless of the opt-out.
+     *
+     * The pre-fix stub completed ZERO slots: every task routed there
+     * stayed framework-outstanding forever; the issuing kernel thread
+     * slept in buf_biowait; system I/O wedged with both rings empty —
+     * exactly the 2026-06-10 mount-hang signature.
+     *
+     * DTS note (forums thread 806670): an IOMemoryMap does NOT keep its
+     * descriptor alive — the descriptors must stay retained for as long
+     * as the maps are held.  All four released in free() (map before
+     * buf, mirroring the ring teardown order).
+     */
+    IOBufferMemoryDescriptor   *bundledCmdBuf = nullptr;
+    IOBufferMemoryDescriptor   *bundledRspBuf = nullptr;
+    IOMemoryMap                *bundledCmdMap = nullptr;
+    IOMemoryMap                *bundledRspMap = nullptr;
+    uint64_t                    bundledCmdLen = 0;
+    uint64_t                    bundledRspLen = 0;
+
+    /* ------------------------------------------------------------------ */
     /*  VHBA Stats (atomic, lock-free) — diagnostic counters               */
     /* ------------------------------------------------------------------ */
     /*
@@ -488,6 +517,22 @@ SwiftISCSIDextVHBA::free()
         }
         if (ivars->completionRingBuf) {
             OSSafeReleaseNULL(ivars->completionRingBuf);
+        }
+        /* Bundled-task defensive mappings (2026-06-10 fix): map before
+         * buf, same order rationale as the ring teardown above.  The
+         * buf retains were taken in UserMapBundledParallelTaskCommand-
+         * AndResponseBuffers_Impl. */
+        if (ivars->bundledCmdMap) {
+            OSSafeReleaseNULL(ivars->bundledCmdMap);
+        }
+        if (ivars->bundledCmdBuf) {
+            OSSafeReleaseNULL(ivars->bundledCmdBuf);
+        }
+        if (ivars->bundledRspMap) {
+            OSSafeReleaseNULL(ivars->bundledRspMap);
+        }
+        if (ivars->bundledRspBuf) {
+            OSSafeReleaseNULL(ivars->bundledRspBuf);
         }
         /* No ringQueue, notificationQueue, hbaLock, scsiCmdWaitLock —
          * the single-work-queue refactor removed all of these.  See
@@ -1821,7 +1866,7 @@ SwiftISCSIDextVHBA::UserMapHBAData_Impl(uint32_t *uniqueTaskID)
 }
 
 /* ------------------------------------------------------------------ */
-/*  Bundled task APIs — opt out                                        */
+/*  Bundled task APIs — opt out (defensively; 2026-06-10 fix)          */
 /* ------------------------------------------------------------------ */
 
 kern_return_t
@@ -1829,7 +1874,76 @@ SwiftISCSIDextVHBA::UserMapBundledParallelTaskCommandAndResponseBuffers_Impl(
     IOBufferMemoryDescriptor *parallelCommandIOMemoryDescriptor,
     IOBufferMemoryDescriptor *parallelResponseIOMemoryDescriptor)
 {
-    return kIOReturnUnsupported;
+    /*
+     * OPT OUT of bundled mode — but defensively (2026-06-10 mount-hang
+     * fix).
+     *
+     * Contract (IOUserSCSIParallelInterfaceController.iig:689-693): a
+     * dext that does not want the shared buffers returns a failure
+     * code and the framework uses UserProcessParallelTask /
+     * UserCompleteParallelTask instead.  The doc names
+     * "kIOReturnFailure"; no SDK constant of that exact name exists,
+     * so we return kIOReturnError (the generic failure).  The previous
+     * kIOReturnUnsupported is NOT the documented value — if the closed
+     * glue tests for a specific code, Unsupported risks being misread
+     * as something other than a clean opt-out.
+     *
+     * Defensive retain+map: the framework hands us the shared buffers
+     * exactly once, before UserStartController (iig flow diagram,
+     * lines 96-105).  We keep a retained mapping of BOTH buffers even
+     * though we opt out, so UserProcessBundledParallelTasks_Impl can
+     * populate real DeliveryFailure responses and return slot
+     * ownership if the glue ever routes tasks to the bundled entry
+     * point anyway.  Cost: two small dext-side mappings for the dext
+     * lifetime.  Released in free() (map before buf).
+     */
+    if (ivars && parallelCommandIOMemoryDescriptor && !ivars->bundledCmdMap) {
+        IOMemoryMap *map = nullptr;
+        kern_return_t mapRet =
+            parallelCommandIOMemoryDescriptor->CreateMapping(0, 0, 0, 0, 0, &map);
+        if (mapRet == kIOReturnSuccess && map) {
+            parallelCommandIOMemoryDescriptor->retain();   /* paired in free() */
+            ivars->bundledCmdBuf = parallelCommandIOMemoryDescriptor;
+            ivars->bundledCmdMap = map;
+            ivars->bundledCmdLen = map->GetLength();
+        } else {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX
+                   "UserMapBundledParallelTaskCommandAndResponseBuffers — "
+                   "command-buffer CreateMapping FAILED: 0x%x (defensive map "
+                   "unavailable; bundled fallback will complete without "
+                   "task identifiers)", mapRet);
+            if (map) map->release();
+        }
+    }
+
+    if (ivars && parallelResponseIOMemoryDescriptor && !ivars->bundledRspMap) {
+        IOMemoryMap *map = nullptr;
+        kern_return_t mapRet =
+            parallelResponseIOMemoryDescriptor->CreateMapping(0, 0, 0, 0, 0, &map);
+        if (mapRet == kIOReturnSuccess && map) {
+            parallelResponseIOMemoryDescriptor->retain();  /* paired in free() */
+            ivars->bundledRspBuf = parallelResponseIOMemoryDescriptor;
+            ivars->bundledRspMap = map;
+            ivars->bundledRspLen = map->GetLength();
+        } else {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX
+                   "UserMapBundledParallelTaskCommandAndResponseBuffers — "
+                   "response-buffer CreateMapping FAILED: 0x%x (defensive map "
+                   "unavailable; bundled fallback cannot write responses)", mapRet);
+            if (map) map->release();
+        }
+    }
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX
+           "UserMapBundledParallelTaskCommandAndResponseBuffers — opting out "
+           "of bundled mode (kIOReturnError); defensive maps: cmd=%s (%llu B) "
+           "rsp=%s (%llu B)",
+           (ivars && ivars->bundledCmdMap) ? "yes" : "NO",
+           (unsigned long long)(ivars ? ivars->bundledCmdLen : 0),
+           (ivars && ivars->bundledRspMap) ? "yes" : "NO",
+           (unsigned long long)(ivars ? ivars->bundledRspLen : 0));
+
+    return kIOReturnError;
 }
 
 void
@@ -1838,12 +1952,117 @@ SwiftISCSIDextVHBA::UserProcessBundledParallelTasks_Impl(
     uint16_t parallelRequestSlotIndicesCount,
     OSAction *completion)
 {
-    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessBundledParallelTasks — WARNING: "
-           "called unexpectedly; count=%u — failing all", parallelRequestSlotIndicesCount);
-    if (completion) {
-        uint16_t responseSlots[kMaxBundledParallelTasks] = {};
-        BundledParallelTaskCompletion(completion, responseSlots, 0, SUPERDISPATCH);
+    /*
+     * We opted out of bundled mode, so this entry point should never
+     * run.  If the closed glue routes tasks here anyway, slot
+     * ownership is OURS until returned via BundledParallelTaskCompletion
+     * (iig:683-693).
+     *
+     * BUG FIXED 2026-06-10: the previous stub claimed to "fail all"
+     * but called BundledParallelTaskCompletion with
+     * parallelResponseSlotIndicesCount=0 — returning NO slots.  Every
+     * task routed here stayed framework-outstanding forever; the
+     * issuing kernel thread slept in buf_biowait; system I/O wedged
+     * with both rings empty and TUR still flowing (the observed
+     * mount-hang signature).
+     *
+     * Fix: write a DeliveryFailure SCSIUserParallelResponse into every
+     * received response slot (shared response buffer was mapped
+     * defensively at UserMapBundled... time) and return ALL received
+     * slot indices.  The framework then completes them upward as
+     * transport failures — an error the storage stack can handle,
+     * instead of a silent leak it cannot.
+     *
+     * Log token BUNDLED-UNEXPECTED is the on-hardware witness that the
+     * glue uses the bundled path despite our opt-out.
+     *
+     * Per DTS (forums thread 806670): the bundled OSAction's ownership
+     * model differs from per-task completion actions — do NOT release
+     * it here.
+     */
+    uint16_t count = parallelRequestSlotIndicesCount;
+    if (count > kMaxBundledParallelTasks) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessBundledParallelTasks — "
+               "count=%u exceeds kMaxBundledParallelTasks=%u; clamping",
+               count, (unsigned)kMaxBundledParallelTasks);
+        count = kMaxBundledParallelTasks;
     }
+
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessBundledParallelTasks — "
+           "BUNDLED-UNEXPECTED: called despite opt-out; count=%u — "
+           "completing all with DeliveryFailure", count);
+
+    if (ivars) {
+        ivars->stats.scsiFromFramework.fetch_add(count, std::memory_order_relaxed);
+    }
+
+    if (!completion) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessBundledParallelTasks — "
+               "completion action is NULL; %u slot(s) cannot be returned", count);
+        return;
+    }
+
+    uint8_t  *cmdBase = nullptr;
+    uint8_t  *rspBase = nullptr;
+    uint64_t  cmdLen  = 0;
+    uint64_t  rspLen  = 0;
+    if (ivars) {
+        if (ivars->bundledCmdMap) {
+            cmdBase = reinterpret_cast<uint8_t *>(ivars->bundledCmdMap->GetAddress());
+            cmdLen  = ivars->bundledCmdLen;
+        }
+        if (ivars->bundledRspMap) {
+            rspBase = reinterpret_cast<uint8_t *>(ivars->bundledRspMap->GetAddress());
+            rspLen  = ivars->bundledRspLen;
+        }
+    }
+
+    uint16_t responseSlots[kMaxBundledParallelTasks] = {};
+    uint16_t respCount = 0;
+
+    for (uint16_t i = 0; i < count; i++) {
+        const uint16_t slot   = parallelRequestSlotIndices[i];
+        const uint64_t rspOff = (uint64_t)slot * sizeof(SCSIUserParallelResponse);
+
+        if (rspBase
+            && slot < kMaxBundledParallelTasks
+            && (rspOff + sizeof(SCSIUserParallelResponse)) <= rspLen) {
+            SCSIUserParallelResponse *r =
+                reinterpret_cast<SCSIUserParallelResponse *>(rspBase + rspOff);
+            memset(r, 0, sizeof(*r));
+            r->version = kScsiUserParallelTaskResponseCurrentVersion1;
+
+            /* One-to-one slot mapping (iig:71-77): copy the task
+             * identifiers from the command slot so the framework can
+             * correlate the completion. */
+            const uint64_t cmdOff = (uint64_t)slot * sizeof(SCSIUserParallelTask);
+            if (cmdBase && (cmdOff + sizeof(SCSIUserParallelTask)) <= cmdLen) {
+                const SCSIUserParallelTask *t =
+                    reinterpret_cast<const SCSIUserParallelTask *>(cmdBase + cmdOff);
+                r->fTargetID                 = t->fTargetID;
+                r->fControllerTaskIdentifier = t->fControllerTaskIdentifier;
+            }
+
+            r->fCompletionStatus = kSCSITaskStatus_DeliveryFailure;
+            r->fServiceResponse  = kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
+            r->fBytesTransferred = 0;
+            r->fSenseLength      = 0;
+        } else {
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessBundledParallelTasks — "
+                   "slot %u unmappable (rspBase=%s rspLen=%llu); returning "
+                   "ownership without response payload", slot,
+                   rspBase ? "ok" : "NULL", (unsigned long long)rspLen);
+        }
+
+        /* ALWAYS return the slot — never leak ownership, even when the
+         * response payload could not be written. */
+        responseSlots[respCount++] = slot;
+        if (ivars) {
+            ivars->stats.scsiRejected.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
+    BundledParallelTaskCompletion(completion, responseSlots, respCount, SUPERDISPATCH);
 }
 
 /* ------------------------------------------------------------------ */
