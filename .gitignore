@@ -47,3 +47,12 @@ CMakeCache.txt
 *.p12
 *.p8
 *.cer
+
+# Local-only reference material and private notes — never published
+distribution-macOS/
+apple_doc/
+driverkit-sample-code/
+ref/
+user/
+__pycache__/
+*.pyc
