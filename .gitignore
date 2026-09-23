@@ -36,3 +36,14 @@ initiator/src/driver/macos/HPiSCSIDext.xcodeproj/xcuserdata
 initiator/src/driver/macos/HPiSCSIDext.xcodeproj/project.xcworkspace/xcuserdata
 */xcuserdata/*
 example_virtual_hba/build
+
+# Generated CMake/Xcode scripts (contain absolute local paths)
+CMakeScripts/
+CMakeFiles/
+CMakeCache.txt
+# Signing material — never commit
+*.provisionprofile
+*.mobileprovision
+*.p12
+*.p8
+*.cer

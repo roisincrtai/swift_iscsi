@@ -1,14 +1,14 @@
 
 
 $sudo iscsiadm -m discovery -t sendtargets -p 192.0.2.10
-192.0.2.10:3260,1 iqn.2026-2026-04.local.example:target
+192.0.2.10:3260,1 iqn.2026-04.local.example:target
 
 $sudo iscsiadm -m node 
-192.0.2.10:3260,1 iqn.2026-2026-04.local.example:target
+192.0.2.10:3260,1 iqn.2026-04.local.example:target
 
-$sudo iscsiadm -m node -T iqn.2026-2026-04.local.example:target -p 192.0.2.10 --login
-Logging in to [iface: default, target: iqn.2026-2026-04.local.example:target, portal: 192.0.2.10,3260]
-Login to [iface: default, target: iqn.2026-2026-04.local.example:target, portal: 192.0.2.10,3260] successful.
+$sudo iscsiadm -m node -T iqn.2026-04.local.example:target -p 192.0.2.10 --login
+Logging in to [iface: default, target: iqn.2026-04.local.example:target, portal: 192.0.2.10,3260]
+Login to [iface: default, target: iqn.2026-04.local.example:target, portal: 192.0.2.10,3260] successful.
 
 $lsblk
 lsblk
@@ -35,9 +35,9 @@ $lsscsi
 [1:0:0:0]    disk    ISCSI    RamDisk          1.0   /dev/sda
 
 
-$sudo iscsiadm -m node -T iqn.2026-2026-04.local.example:target -p 192.0.2.10 --logout
-Logging out of session [sid: 16, target: iqn.2026-2026-04.local.example:target, portal: 192.0.2.10,3260]
-Logout of [sid: 16, target: iqn.2026-2026-04.local.example:target, portal: 192.0.2.10,3260] successful.
+$sudo iscsiadm -m node -T iqn.2026-04.local.example:target -p 192.0.2.10 --logout
+Logging out of session [sid: 16, target: iqn.2026-04.local.example:target, portal: 192.0.2.10,3260]
+Logout of [sid: 16, target: iqn.2026-04.local.example:target, portal: 192.0.2.10,3260] successful.
 
 $sudo iscsiadm -m node -o delete 
 
