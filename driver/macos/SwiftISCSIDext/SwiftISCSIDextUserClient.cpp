@@ -274,6 +274,50 @@ postTask(SwiftISCSIDextUserClient *uc,
             return kIOReturnNotReady;
         }
 
+        /*
+         * Stale-task reconciliation (2026-11-28, diskutil-hang fix).
+         *
+         * fControllerTaskIdentifier is assigned ONCE per kernel
+         * SCSIParallelTask (UserMapHBAData) and the kernel pools and
+         * reuses those tasks.  So if a new request arrives carrying a
+         * controllerTaskID that is still in our pending map, the
+         * kernel has already finished the old request on its own —
+         * the only way that happens is the kernel's per-task timer
+         * (IOSCSIParallelInterfaceController::HandleTimeout completes
+         * the task with TaskTimeoutOccurred; our task-management
+         * callbacks never complete anything).
+         *
+         * If we later called ParallelTaskCompletion for the OLD entry,
+         * the framework would apply it to the NEW request that now
+         * owns the same task object: the new I/O is completed early
+         * with the old I/O's status and byte count, its dext buffer
+         * is released (CompleteParallelTask drops fDextDataBuffer),
+         * and the new I/O's genuine completion then lands on nothing.
+         * Under diskutil's partition/wipe/probe burst that corrupts
+         * whatever the reused task was carrying and wedges the
+         * storage stack.
+         *
+         * Fix: drop the stale entry's completion action now (no
+         * framework completion — the kernel already did it).  The
+         * entry stays in the map so the bridge's eventual completion
+         * for its tag still finds it and releases the IOMD + mapping
+         * through the normal action==nullptr path in
+         * completeTaskFromApp / drainPendingTasks.
+         *
+         * Log token: STALE-TASK-REUSE.
+         */
+        for (auto &kv : t->pendingScsiCmds) {
+            SwiftISCSIDEXTVHBAPendingSCSICmd *old = kv.second.get();
+            if (old && old->controllerTaskID == controllerTaskID && old->completionAction) {
+                os_log(OS_LOG_DEFAULT, LOG_PREFIX "postTask — STALE-TASK-REUSE: "
+                       "ctrlID=%llu reissued while tag=%u still pending "
+                       "(kernel timed it out); old completion suppressed",
+                       controllerTaskID, old->taskTag);
+                old->completionAction->release();
+                old->completionAction = nullptr;
+            }
+        }
+
         const size_t maxAttempts =
             std::min<size_t>(static_cast<size_t>(kTagCounterMask),
                              t->pendingScsiCmds.size() + 2);

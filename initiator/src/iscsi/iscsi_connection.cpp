@@ -2,6 +2,7 @@
 
 #include "../../shared/iscsi/iscsi_logger.h"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
@@ -416,19 +417,47 @@ bool IscsiConnection::readPdu(IscsiPdu& outPdu, std::string* error) {
                 ? cbCopy(taskTag, bufferOffset, dataLen, &remainingCap)
                 : nullptr;
             if (!target || remainingCap < dataLen) {
-                /* Rule 1 forbids a fallback allocation for SCSI data
-                 * payload.  If the session can't tell us where to land
-                 * the bytes, the only spec-correct response is to fail
-                 * the read — the session will surface the error and
-                 * tear down. */
-                IscsiLogger::instance()->error("Connection",
-                    std::string("readPdu — Data-In zero-copy slot unavailable: ")
+                /*
+                 * 2026-11-28 (diskutil-hang fix): DISCARD, don't drop
+                 * the connection.
+                 *
+                 * No destination means the task is already gone (we
+                 * timed it out locally, or it was aborted), or the
+                 * target sent an out-of-range offset.  Both are
+                 * per-task conditions.  Previously this returned false,
+                 * which disconnected the session and aborted EVERY
+                 * in-flight I/O on the LUN — one slow command during
+                 * diskutil's erase took the whole disk down with it.
+                 *
+                 * Rule 1 still holds: the bytes are read off the socket
+                 * into a fixed stack scratch and thrown away; no SCSI
+                 * payload is kept anywhere.  The PDU is then handed to
+                 * the session as usual: handleDataIn ignores an unknown
+                 * tag and fails a known task ("without readTarget" /
+                 * "overflow on zero-copy readTarget").
+                 */
+                IscsiLogger::instance()->warn("Connection",
+                    std::string("readPdu — Data-In has no live destination; discarding: ")
                     + "tag=" + std::to_string(taskTag)
                     + " offset=" + std::to_string(bufferOffset)
-                    + " len=" + std::to_string(dataLen)
-                    + " (rule-1 violation if we'd allocated)");
-                if (error) *error = "Data-In zero-copy slot unavailable";
-                return false;
+                    + " len=" + std::to_string(dataLen));
+                uint8_t discardScratch[4096];
+                uint32_t left = totalDataAndPadding;
+                while (left > 0) {
+                    const uint32_t chunk = std::min<uint32_t>(left, sizeof(discardScratch));
+                    connection->readExact(discardScratch, chunk);
+                    left -= chunk;
+                }
+                if (m_dataDigestEnabled.load(std::memory_order_acquire)) {
+                    /* Payload is discarded, so its digest is not checked. */
+                    std::array<uint8_t, 4> digestBytes{};
+                    connection->readExact(digestBytes.data(), digestBytes.size());
+                }
+                outPdu = IscsiPdu::deserializeFromRaw(bhsBuffer,
+                                                      ahsRegion.empty() ? nullptr : ahsRegion.data(),
+                                                      static_cast<uint32_t>(ahsRegion.size()),
+                                                      nullptr, 0);
+                return true;
             }
 
             /* recv data segment DIRECTLY into the framework IOMD

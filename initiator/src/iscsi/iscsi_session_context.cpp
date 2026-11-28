@@ -2012,9 +2012,27 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
     // TUR filter; reuse it in the postTaskToCmd and completeIfActive captures
     // below instead of shadowing.
 
-    const int commandTimeoutMs = request.timeoutMs > 0
-        ? static_cast<int>(request.timeoutMs)
-        : 30000;
+    /*
+     * 2026-11-28 (diskutil-hang fix): expire BEFORE the kernel does.
+     *
+     * request.timeoutMs is the kernel's own per-task timeout
+     * (SCSIUserParallelTask::fTimeoutInMilliSec — 10 s for most
+     * control commands, 30 s for SYNCHRONIZE CACHE / READ CAPACITY).
+     * The kernel arms its timer when it hands the task to the DEXT;
+     * ours starts later (ring hop + CMD queue) and is polled every
+     * 200 ms, so with an identical value the kernel always wins.  It
+     * then completes and recycles the SCSIParallelTask, and our late
+     * completion would be applied to whatever I/O reuses that task.
+     * Expiring here first means the failure travels the normal
+     * completion path while the kernel still owns the original task.
+     * Margin: 25% of the timeout, capped at 2 s (10 s -> 8 s,
+     * 30 s -> 28 s).  0 means "no kernel timeout": keep 30 s.
+     */
+    int commandTimeoutMs = 30000;
+    if (request.timeoutMs > 0) {
+        const uint32_t margin = std::min<uint32_t>(2000u, request.timeoutMs / 4u);
+        commandTimeoutMs = static_cast<int>(std::max<uint32_t>(1u, request.timeoutMs - margin));
+    }
 
     // Use the low-priority CMD queue for DEXT task submissions so that PDU
     // responses (which travel on the high queue and update the CmdSN window)
