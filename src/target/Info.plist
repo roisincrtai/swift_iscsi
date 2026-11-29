@@ -30,5 +30,15 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Cetus iSCSI Target needs local network access to serve iSCSI initiators.</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>CFBundleDisplayName</key>
+	<string>Cetus iSCSI Target</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_iscsi._tcp</string>
+	</array>
 </dict>
 </plist>

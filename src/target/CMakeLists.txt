@@ -117,6 +117,8 @@ if(APPLE)
     set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
     set(APP_LICENSE "${CMAKE_SOURCE_DIR}/license.txt")
     set_source_files_properties(${APP_LICENSE} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+    set(APP_PRIVACY "${CMAKE_SOURCE_DIR}/src/common/PrivacyInfo.xcprivacy")
+    set_source_files_properties(${APP_PRIVACY} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
 
     # Foundation-backed JSON I/O for target config.  Uses NSJSONSerialization
     # (the same JSON engine as Swift's JSONSerialization / JSONEncoder) so
@@ -132,6 +134,7 @@ if(APPLE)
         ${TARGET_SWIFT_SOURCES}
         ${APP_ICON}
         ${APP_LICENSE}
+        ${APP_PRIVACY}
     )
 else()
     # Linux/Windows: Headless C++ server (no Swift, no UI)

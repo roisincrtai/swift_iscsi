@@ -74,12 +74,15 @@ if(APPLE)
     set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
     set(APP_LICENSE "${CMAKE_SOURCE_DIR}/license.txt")
     set_source_files_properties(${APP_LICENSE} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+    set(APP_PRIVACY "${CMAKE_SOURCE_DIR}/src/common/PrivacyInfo.xcprivacy")
+    set_source_files_properties(${APP_PRIVACY} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
 
     add_executable(CetusISCSI-Initiator MACOSX_BUNDLE
         ${INITIATOR_CPP_SOURCES}
         ${INITIATOR_SWIFT_SOURCES}
         ${APP_ICON}
         ${APP_LICENSE}
+        ${APP_PRIVACY}
     )
 else()
     # Non-Apple builds get a stub that returns false for both save/load,
