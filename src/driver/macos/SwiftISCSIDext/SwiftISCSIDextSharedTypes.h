@@ -277,11 +277,23 @@ enum SwiftISCSIDextDataDirection {
 /*  Task status codes (SAM standard)                                   */
 /* ------------------------------------------------------------------ */
 
+/*
+ * SwiftISCSIDextTaskCompletion.scsiStatus carries the SCSI status byte the
+ * target returned, unchanged (SAM-5 status codes; the DriverKit
+ * SCSITaskStatus values are the same numbers).  kSwiftISCSIDextTaskFailed
+ * is not a SCSI status: the command got no status (transport failure,
+ * abort, timeout) and completes as a service delivery failure.
+ */
 enum SwiftISCSIDextTaskResult {
-    kSwiftISCSIDextTaskGood            = 0x00,
-    kSwiftISCSIDextTaskCheckCondition  = 0x02,
-    kSwiftISCSIDextTaskBusy            = 0x08,
-    kSwiftISCSIDextTaskFailed          = 0xFF,
+    kSwiftISCSIDextTaskGood                = 0x00,
+    kSwiftISCSIDextTaskCheckCondition      = 0x02,
+    kSwiftISCSIDextTaskConditionMet        = 0x04,
+    kSwiftISCSIDextTaskBusy                = 0x08,
+    kSwiftISCSIDextTaskReservationConflict = 0x18,
+    kSwiftISCSIDextTaskTaskSetFull         = 0x28,
+    kSwiftISCSIDextTaskACAActive           = 0x30,
+    kSwiftISCSIDextTaskTaskAborted         = 0x40,
+    kSwiftISCSIDextTaskFailed              = 0xFF,
 };
 
 /* ------------------------------------------------------------------ */

@@ -2259,15 +2259,14 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                             }
                         }
 
+                        // The SCSI status byte is passed through unchanged
+                        // (GOOD, CHECK CONDITION, CONDITION MET, BUSY,
+                        // RESERVATION CONFLICT, TASK SET FULL, ACA ACTIVE,
+                        // TASK ABORTED); kSwiftISCSIDextTaskFailed means
+                        // the command got no SCSI status at all.
                         uint8_t status = kSwiftISCSIDextTaskFailed;
-                        if (result.response == 0) {
-                            if (result.status == kSwiftISCSIDextTaskGood) {
-                                status = kSwiftISCSIDextTaskGood;
-                            } else if (result.status == kSwiftISCSIDextTaskCheckCondition) {
-                                status = kSwiftISCSIDextTaskCheckCondition;
-                            } else if (result.status == kSwiftISCSIDextTaskBusy) {
-                                status = kSwiftISCSIDextTaskBusy;
-                            }
+                        if (result.response == 0 && result.status != kSwiftISCSIDextTaskFailed) {
+                            status = result.status;
                         }
 
                         if (!result.success && status == kSwiftISCSIDextTaskGood) {
@@ -2278,12 +2277,15 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                             status = kSwiftISCSIDextTaskFailed;
                         }
 
+                        // CONDITION MET completes the command like GOOD.
+                        const bool completedOk = status == kSwiftISCSIDextTaskGood
+                                              || status == kSwiftISCSIDextTaskConditionMet;
                         uint32_t actualLength = 0;
                         if (isRead) {
-                            if (status == kSwiftISCSIDextTaskGood) {
+                            if (completedOk) {
                                 actualLength = readCopyLen;
                             }
-                        } else if (status == kSwiftISCSIDextTaskGood) {
+                        } else if (completedOk) {
                             actualLength = dataOutSize;
                             if (result.hasResidualCount) {
                                 if (result.residualCount <= dataOutSize) {

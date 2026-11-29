@@ -1171,15 +1171,20 @@ SwiftISCSIDextUserClient::completeTaskFromApp(const void *completion, uint32_t c
     const bool senseDataPresent = (c->senseLength > 0);
     switch (c->scsiStatus) {
     case kSwiftISCSIDextTaskGood:
-        resp.fCompletionStatus = kSCSITaskStatus_GOOD;
-        resp.fServiceResponse  = kSCSIServiceResponse_TASK_COMPLETE;
-        break;
     case kSwiftISCSIDextTaskCheckCondition:
-        resp.fCompletionStatus = kSCSITaskStatus_CHECK_CONDITION;
-        resp.fServiceResponse  = kSCSIServiceResponse_TASK_COMPLETE;
-        break;
+    case kSwiftISCSIDextTaskConditionMet:
     case kSwiftISCSIDextTaskBusy:
-        resp.fCompletionStatus = kSCSITaskStatus_BUSY;
+    case 0x10:   /* INTERMEDIATE (obsolete) */
+    case 0x14:   /* INTERMEDIATE-CONDITION MET (obsolete) */
+    case kSwiftISCSIDextTaskReservationConflict:
+    case kSwiftISCSIDextTaskTaskSetFull:
+    case kSwiftISCSIDextTaskACAActive:
+    case kSwiftISCSIDextTaskTaskAborted:
+        /* A SCSI status from the target: the task completed; the kernel
+         * decides what the status means (retry BUSY / TASK SET FULL,
+         * fail RESERVATION CONFLICT, ...).  SCSITaskStatus uses the
+         * SAM status codes, so the byte maps directly. */
+        resp.fCompletionStatus = static_cast<SCSITaskStatus>(c->scsiStatus);
         resp.fServiceResponse  = kSCSIServiceResponse_TASK_COMPLETE;
         break;
     default:
