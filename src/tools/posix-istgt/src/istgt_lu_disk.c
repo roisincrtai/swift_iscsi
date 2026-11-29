@@ -5680,6 +5680,8 @@ istgt_lu_disk_execute(CONN_Ptr conn, ISTGT_LU_CMD_Ptr lu_cmd)
 		data_len = istgt_lu_disk_scsi_inquiry(spec, conn, cdb,
 		    data, data_alloc_len);
 		if (data_len < 0) {
+			/* INVALID FIELD IN CDB (unsupported VPD page) */
+			BUILD_SENSE(ILLEGAL_REQUEST, 0x24, 0x00);
 			lu_cmd->status = ISTGT_SCSI_STATUS_CHECK_CONDITION;
 			break;
 		}
