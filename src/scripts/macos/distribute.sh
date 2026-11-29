@@ -171,8 +171,12 @@ if [[ "${CETUS_SKIP_BUILD:-}" != 1 ]]; then
     targets=()
     want initiator && targets+=(CetusISCSI-Initiator)
     want target && targets+=(CetusISCSI-Target)
+    # Apple silicon only.  The driver must be arm64e (macOS starts a
+    # DriverKit driver only from arm64e there, whatever the signature), and
+    # Xcode's export thins every nested binary to the app's architectures,
+    # so the apps carry arm64e next to arm64 to keep the driver whole.
     run Configure cmake -S "$root" --preset macos -DENABLE_POSIX_ISTGT=OFF -DCODE_SIGN_IDENTITY=- \
-        "-DCETUSISCSI_DEXT_ARCHS=arm64 arm64e x86_64"
+        "-DCMAKE_OSX_ARCHITECTURES=arm64;arm64e" "-DCETUSISCSI_DEXT_ARCHS=arm64e"
     run Build cmake --build "$root/build/artifacts" --config Release --target "${targets[@]}"
 fi
 if want target; then
@@ -232,8 +236,13 @@ stage_and_export() {   # stage_and_export APP_NAME BUNDLE_ID ENTITLEMENTS SCHEME
     /usr/bin/plutil -insert ApplicationProperties.CFBundleIdentifier -string "$bundle_id" "$plist"
     /usr/bin/plutil -insert ApplicationProperties.CFBundleShortVersionString -string "$version" "$plist"
     /usr/bin/plutil -insert ApplicationProperties.CFBundleVersion -string "$build" "$plist"
+    # Every architecture in the bundle (arm64, arm64e).
     /usr/bin/plutil -insert ApplicationProperties.Architectures -array "$plist"
-    /usr/bin/plutil -insert ApplicationProperties.Architectures.0 -string arm64 "$plist"
+    local arch i=0
+    for arch in $(/usr/bin/find "$app" -type f -perm -u+x -exec /usr/bin/lipo -archs {} \; 2>/dev/null | /usr/bin/tr ' ' '\n' | /usr/bin/sort -u); do
+        /usr/bin/plutil -insert "ApplicationProperties.Architectures.$i" -string "$arch" "$plist"
+        i=$((i + 1))
+    done
     /usr/bin/plutil -insert ArchiveVersion -integer 2 "$plist"
     /usr/bin/plutil -insert CreationDate -date "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)" "$plist"
     /usr/bin/plutil -insert Name -string "${name%.app}" "$plist"

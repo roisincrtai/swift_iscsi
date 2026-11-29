@@ -243,6 +243,7 @@
 					"-framework",
 					SCSIControllerDriverKit,
 				);
+				ARCHS = arm64e;
 				PRODUCT_BUNDLE_IDENTIFIER = com.cetuslab.cetusiscsi.initiator.dext.vhba;
 				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -279,6 +280,7 @@
 					"-framework",
 					SCSIControllerDriverKit,
 				);
+				ARCHS = arm64e;
 				PRODUCT_BUNDLE_IDENTIFIER = com.cetuslab.cetusiscsi.initiator.dext.vhba;
 				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

@@ -42,10 +42,10 @@ else()
     endif()
 endif()
 
-# Driver architectures.  On Apple silicon a DriverKit driver must be arm64e;
-# Xcode's DriverKit default (arm64, x86_64) builds a driver macOS will not
-# launch there.
-set(CETUSISCSI_DEXT_ARCHS "arm64e x86_64" CACHE STRING "Architectures for the DriverKit extension")
+# Driver architecture: Apple silicon only.  macOS starts a DriverKit driver
+# only from an arm64e slice there (an arm64 one fails with "Exec format
+# error", Developer ID signed or not), so the driver is arm64e.
+set(CETUSISCSI_DEXT_ARCHS "arm64e" CACHE STRING "Architectures for the DriverKit extension")
 
 set(CETUSISCSI_DEXT_SYMROOT "${BUILD_OUTPUT_ROOT}/dext")
 set(CETUSISCSI_DEXT_OBJROOT "${CETUSISCSI_DEXT_SYMROOT}/obj")
