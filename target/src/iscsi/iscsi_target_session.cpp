@@ -2848,19 +2848,96 @@ void IscsiTargetSession::handleLogoutRequest(const IscsiPdu& pdu) {
     setState(SessionState::LoggedOut);
 }
 
+// RFC 7143 §11.5 / §11.6.  SCSI commands run to completion when they
+// arrive, so the only tasks a function can still affect are writes waiting
+// for Data-Out.  Terminated tasks get no SCSI Response.
 void IscsiTargetSession::handleTaskManagement(const IscsiPdu& pdu) {
+    enum : uint8_t {
+        kFunctionComplete = 0, kTaskDoesNotExist = 1, kLunDoesNotExist = 2,
+        kReassignNotSupported = 4, kFunctionNotSupported = 5,
+    };
+    const uint8_t function = pdu.flags() & 0x7F;
+    const uint8_t* lb = pdu.lun();
+    const uint64_t lun = (static_cast<uint64_t>(lb[0]) << 8) | static_cast<uint64_t>(lb[1]);
+    const uint32_t refTaskTag = pdu.getFieldAt(0);   // BHS 20
+    const uint32_t refCmdSN = pdu.getFieldAt(12);    // BHS 32
+
+    auto terminate = [this](uint32_t itt) {
+        m_pendingWrites.erase(itt);
+        {
+            std::lock_guard<std::mutex> lock(m_commandTransfersMutex);
+            m_commandTransfers.erase(itt);
+        }
+        completeTrackedScsiCommand();
+    };
+    auto terminateWhere = [&](auto match) {
+        std::vector<uint32_t> victims;
+        for (const auto& [itt, pw] : m_pendingWrites)
+            if (match(pw)) victims.push_back(itt);
+        for (uint32_t itt : victims) terminate(itt);
+        return victims.size();
+    };
+    const bool lunExists = m_lunManager && m_lunManager->lunExists(lun);
+
+    uint8_t result = kFunctionComplete;
+    const char* name = "?";
+    bool dropConnection = false;
+    switch (function) {
+    case 1:  // ABORT TASK
+        name = "ABORT TASK";
+        if (m_pendingWrites.count(refTaskTag)) {
+            terminate(refTaskTag);
+        } else if (static_cast<int32_t>(refCmdSN - pdu.cmdSN()) >= 0) {
+            // Not received yet and not older than this request.
+            result = kTaskDoesNotExist;
+        }
+        // Otherwise the task already completed: FUNCTION COMPLETE.
+        break;
+    case 2:  // ABORT TASK SET
+    case 3:  // CLEAR TASK SET
+    case 5:  // LOGICAL UNIT RESET
+        name = function == 2 ? "ABORT TASK SET" : function == 3 ? "CLEAR TASK SET" : "LOGICAL UNIT RESET";
+        if (!lunExists) { result = kLunDoesNotExist; break; }
+        terminateWhere([lun](const PendingWrite& pw) { return pw.lun == lun; });
+        break;
+    case 4:  // CLEAR ACA (no ACA is ever established)
+        name = "CLEAR ACA";
+        if (!lunExists) result = kLunDoesNotExist;
+        break;
+    case 6:  // TARGET WARM RESET
+    case 7:  // TARGET COLD RESET
+        name = function == 6 ? "TARGET WARM RESET" : "TARGET COLD RESET";
+        terminateWhere([](const PendingWrite&) { return true; });
+        dropConnection = function == 7;
+        break;
+    case 8:  // TASK REASSIGN (needs ErrorRecoveryLevel 2)
+        name = "TASK REASSIGN";
+        result = kReassignNotSupported;
+        break;
+    default:
+        result = kFunctionNotSupported;
+        break;
+    }
+    {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "Task management %s (%u) LUN=%llu RTT=0x%08x -> response %u",
+                 name, function, (unsigned long long)lun, refTaskTag, result);
+        log("TMF", buf);
+    }
+
     IscsiPdu response = IscsiPdu::createTaskManagementResponse();
     response.setFlags(0x80);
+    response.setResponse(result);
     response.setInitiatorTaskTag(pdu.initiatorTaskTag());
     response.setStatSN(nextStatSN());
     response.setExpCmdSN(m_expCmdSN);
     response.setMaxCmdSN(m_maxCmdSN);
-    response.setStatusClass(0);
-    response.setStatusDetail(0);
 
     if (m_sendCallback) {
         m_sendCallback(serializePduForWire(response));
     }
+    // A cold reset ends every connection (RFC 7143 §11.5.1).
+    if (dropConnection) requestDisconnect();
 }
 
 void IscsiTargetSession::handleTextRequest(const IscsiPdu& pdu) {
