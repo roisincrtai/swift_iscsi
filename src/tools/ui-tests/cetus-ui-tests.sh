@@ -1,24 +1,32 @@
 #!/bin/bash
 # cetus-ui-tests.sh — UI corner-case tests for Cetus iSCSI Target and Initiator.
 #
-# Drives both apps inside a macOS guest run by macvm (github.com/roisincrtai/MacVM):
+# Drives both apps in macOS guests run by macvm (github.com/roisincrtai/Scriptable-MacVM):
 # clicks controls by their on-screen labels (OCR), and checks the results in
-# the UI, in the guest's disks and in the apps' processes.  Both apps run in
-# the same guest; the initiator connects to the target over 127.0.0.1.
+# the UI, in the guests' disks and in the apps' processes.  The target app
+# runs in $TARGET_VM and the initiator in $INITIATOR_VM, two separate
+# machines on macvm's private network; the initiator connects to the target
+# VM's address.  (With one VM for both, it connects over 127.0.0.1.)
 #
-# Setup the tests expect (in the guest):
-#   - both apps installed in /Applications, the VHBA driver activated;
+# Setup the tests expect:
+#   - the target app installed in $TARGET_VM, the initiator (VHBA driver
+#     activated) in $INITIATOR_VM;
 #   - the target app serving $TARGET_IQN with CHAP ($CHAP_USER/$CHAP_SECRET,
 #     mutual $MUTUAL_USER/$MUTUAL_SECRET) and a LUN 0 backed by storage;
 #   - the target's LUNs hold no data you need: setup blanks their partition tables.
 #
-# Usage: MACVM=/path/to/macvm VM=name TARGET_IQN=iqn... CHAP_USER=... CHAP_SECRET=... \
+# Usage: MACVM=/path/to/macvm TARGET_VM=name INITIATOR_VM=name TARGET_IQN=iqn... CHAP_USER=... CHAP_SECRET=... \
 #        MUTUAL_USER=... MUTUAL_SECRET=... cetus-ui-tests.sh [--only SUBSTRING]
 # SHOTS=DIR saves a screenshot of every failure there.
 set -u
 
 MACVM=${MACVM:-macvm}
-VM=${VM:?set VM to the macvm guest name}
+TARGET_VM=${TARGET_VM:-${VM:?set TARGET_VM and INITIATOR_VM (or VM for one guest)}}
+INITIATOR_VM=${INITIATOR_VM:-$TARGET_VM}
+if [ "$TARGET_VM" = "$INITIATOR_VM" ]; then PORTAL_HOST=${PORTAL_HOST:-127.0.0.1}
+else PORTAL_HOST=${PORTAL_HOST:-$("$MACVM" ip "$TARGET_VM")}; fi
+[ -n "$PORTAL_HOST" ] || { echo "no address for $TARGET_VM"; exit 2; }
+CUR=$INITIATOR_VM           # the guest the UI steps act on (set by front)
 GUEST_USER=${GUEST_USER:-macvm}
 TARGET_IQN=${TARGET_IQN:?set TARGET_IQN}
 CHAP_USER=${CHAP_USER:?}; CHAP_SECRET=${CHAP_SECRET:?}
@@ -33,40 +41,45 @@ PASS=0; FAIL=0; FAILED=()
 
 # ---------------------------------------------------------------- helpers
 
-steps()  { timeout 180 "$MACVM" do "$VM" -- "$1" >/dev/null 2>&1; }
-screen() { timeout 60 "$MACVM" ocr "$VM" 2>/dev/null | sed 's/^ *\[[0-9,]*\] //'; }
+steps()  { timeout 180 "$MACVM" do "$CUR" -- "$1" >/dev/null 2>&1; }
+screen() { timeout 60 "$MACVM" ocr "$CUR" 2>/dev/null | sed 's/^ *\[[0-9,]*\] //'; }
 shows()  { screen | grep -qiF -- "$1"; }
-guest()  { timeout "${2:-60}" "$MACVM" exec "$VM" -- sh -c "$1" 2>/dev/null; }
-asuser() { timeout "${2:-60}" "$MACVM" exec "$VM" --user "$GUEST_USER" -- sh -c "$1" 2>/dev/null; }
+# guest/asuser: the initiator's machine (disks, logs, I/O); tguest/tuser: the target's.
+guest()  { timeout "${2:-60}" "$MACVM" exec "$INITIATOR_VM" -- sh -c "$1" 2>/dev/null; }
+asuser() { timeout "${2:-60}" "$MACVM" exec "$INITIATOR_VM" --user "$GUEST_USER" -- sh -c "$1" 2>/dev/null; }
+tuser()  { timeout "${2:-60}" "$MACVM" exec "$TARGET_VM" --user "$GUEST_USER" -- sh -c "$1" 2>/dev/null; }
+vm_of()  { [ "$1" = "$TARGET_APP" ] && echo "$TARGET_VM" || echo "$INITIATOR_VM"; }
 # Notification banners pile up over the right of the screen; clear them.
 # Clicking a banner dismisses it for good (restarting NotificationCenter
 # would only show the pending ones again).
 clear_banners() {
     local i p
     for i in 1 2 3 4 5; do
-        p=$(timeout 60 "$MACVM" ocr "$VM" 2>/dev/null | grep -F "Not Ejected" | head -1 | sed -E 's/^ *\[([0-9]+),([0-9]+)\].*/\1 \2/')
+        p=$(timeout 60 "$MACVM" ocr "$INITIATOR_VM" 2>/dev/null | grep -F "Not Ejected" | head -1 | sed -E 's/^ *\[([0-9]+),([0-9]+)\].*/\1 \2/')
         [ -n "$p" ] || return 0
         # Hovering shows the banner's close button at its top-left corner.
-        steps "move ${p% *} ${p#* }; wait 0.6; click $(( ${p% *} - 248 )) $(( ${p#* } - 27 )); wait 0.8"
+        timeout 60 "$MACVM" do "$INITIATOR_VM" -- "move ${p% *} ${p#* }; wait 0.6; click $(( ${p% *} - 248 )) $(( ${p#* } - 27 )); wait 0.8" >/dev/null 2>&1
     done
 }
-front()  { clear_banners; asuser "open -a '$1'"; sleep 1.5; steps 'click? "Ignore" 0.5; key escape; wait 0.3; key escape; wait 0.3'; }
+front()  { clear_banners; CUR=$(vm_of "$1")
+           timeout 60 "$MACVM" exec "$CUR" --user "$GUEST_USER" -- sh -c "open -a '$1'" >/dev/null 2>&1
+           sleep 1.5; steps 'click? "Ignore" 0.5; key escape; wait 0.3; key escape; wait 0.3'; }
 # pos LABEL -> "x y" of the label's centre on screen (OCR).
-pos()    { timeout 60 "$MACVM" ocr "$VM" 2>/dev/null | grep -F -- "$1" | head -1 | sed -E 's/^ *\[([0-9]+),([0-9]+)\].*/\1 \2/'; }
+pos()    { timeout 60 "$MACVM" ocr "$CUR" 2>/dev/null | grep -F -- "$1" | head -1 | sed -E 's/^ *\[([0-9]+),([0-9]+)\].*/\1 \2/'; }
 # at LABEL DX DY "STEPS": clicks DX,DY away from the label (a field next to
 # or under it), then runs STEPS.
 at()     { local p; p=$(pos "$1"); [ -n "$p" ] || return 1; steps "click $(( ${p% *} + $2 )) $(( ${p#* } + $3 )); $4"; }
 # tree LABEL "STEPS": clicks LABEL in the sidebar (left 600 px) only.
-tree()   { local p; p=$(timeout 60 "$MACVM" ocr "$VM" 2>/dev/null | grep -F -- "$1" |
+tree()   { local p; p=$(timeout 60 "$MACVM" ocr "$CUR" 2>/dev/null | grep -F -- "$1" |
                         sed -E 's/^ *\[([0-9]+),([0-9]+)\].*/\1 \2/' | awk '$1 < 600' | head -1)
            [ -n "$p" ] || return 1; steps "click ${p% *} ${p#* }; ${2:-wait 1}"; }
 # click_last LABEL: clicks the lowest match on screen (a dialog's button
 # rather than a toolbar button of the same name).
-click_last() { local p; p=$(timeout 60 "$MACVM" ocr "$VM" 2>/dev/null | grep -F -- "$1" |
+click_last() { local p; p=$(timeout 60 "$MACVM" ocr "$CUR" 2>/dev/null | grep -F -- "$1" |
                    sed -E 's/^ *\[([0-9]+),([0-9]+)\].*/\2 \1/' | sort -n | tail -1)
                [ -n "$p" ] || return 1; steps "click ${p#* } ${p% *}; ${2:-wait 1}"; }
 DEL40=$(for i in $(seq 40); do printf 'key delete; '; done)
-alive()  { guest "pgrep -fq '/$1.app/Contents/MacOS/'" ; }
+alive()  { timeout 60 "$MACVM" exec "$(vm_of "$1")" -- sh -c "pgrep -fq '/$1.app/Contents/MacOS/'" 2>/dev/null; }
 disks()  { guest "diskutil list external physical | grep -c '^/dev/disk'" | tr -d ' '; }
 ilog()   { guest "cat /private/tmp/cetus-ui-initiator.log 2>/dev/null"; }
 # Waits up to $2 seconds for a guest shell condition.
@@ -83,12 +96,15 @@ restart_initiator() {
 dismiss_alerts() { steps 'click? "Ignore" 1; click? "Ignore" 1; click? "Ignore" 1'; }
 unmount_all() { guest 'for d in $(diskutil list external physical | awk "/^\/dev\/disk/{print \$1}"); do diskutil unmountDisk force $d >/dev/null 2>&1; done; true'; }
 
-# Shows the target under the 127.0.0.1 portal (clicks the disclosure arrow,
+# Shows the target under its portal (clicks the disclosure arrow,
 # which sits left of the label, only when the target is not visible).
 expand_portal() {
-    timeout 60 "$MACVM" ocr "$VM" 2>/dev/null | grep -F -- "${TARGET_IQN:0:24}" |
+    timeout 60 "$MACVM" ocr "$INITIATOR_VM" 2>/dev/null | grep -F -- "${TARGET_IQN:0:24}" |
         sed -E 's/^ *\[([0-9]+),.*/\1/' | awk '$1 < 600 {f=1} END {exit !f}' && return 0
-    at "127.0.0.1:3260" -150 0 "wait 1"
+    # The disclosure arrow sits in the tree's first indent column (x 80),
+    # wherever the label's centre falls for this address.
+    local p; p=$(pos "$PORTAL_HOST:3260"); [ -n "$p" ] || return 1
+    steps "click 80 ${p#* }; wait 1"
 }
 # Logged in and macOS has attached the LUNs (waits up to 20 s for them).
 connected() {
@@ -121,8 +137,8 @@ check() {   # check NAME COMMAND...
     out=$("$@" 2>&1); local rc=$?
     if [ $rc -eq 0 ]; then PASS=$((PASS+1)); printf 'PASS  %-46s %4ds  %s\n' "$name" $((SECONDS-t0)) "$out"
     else FAIL=$((FAIL+1)); FAILED+=("$name: $out"); printf 'FAIL  %-46s %4ds  %s\n' "$name" $((SECONDS-t0)) "$out"
-         [ -n "${SHOTS:-}" ] && mkdir -p "$SHOTS" && "$MACVM" screenshot "$VM" -o "$SHOTS/$name.png" >/dev/null 2>&1; fi
-    alive "$TARGET_APP" || { echo "      the target app is not running; relaunching"; asuser "open -a '$TARGET_APP'"; sleep 5; }
+         [ -n "${SHOTS:-}" ] && mkdir -p "$SHOTS" && "$MACVM" screenshot "$CUR" -o "$SHOTS/$name.png" >/dev/null 2>&1; fi
+    alive "$TARGET_APP" || { echo "      the target app is not running; relaunching"; tuser "open -a '$TARGET_APP'"; sleep 5; }
     alive "$INITIATOR_APP" || { echo "      the initiator app is not running; relaunching"; restart_initiator; }
 }
 
@@ -189,7 +205,7 @@ t_portal_restart_with_session() {
 cli_expect() { local i r; for i in 1 2 3 4 5 6; do r=$(cli_login "$1"); [ "$r" = "$2" ] && { echo "$r"; return 0; }; sleep 1; done; echo "$r"; }
 cli_login() {   # cli_login SECRET
     local mutual=""; [ -n "$MUTUAL_USER" ] && mutual="--mutual $MUTUAL_USER:$MUTUAL_SECRET"
-    guest "$CONFORMANCE --portal 127.0.0.1:3260 --target $TARGET_IQN --chap $CHAP_USER:$1 $mutual --only spc.test-unit-ready 2>&1 | grep -q ' passed' && echo ok || echo refused"
+    guest "$CONFORMANCE --portal $PORTAL_HOST:3260 --target $TARGET_IQN --chap $CHAP_USER:$1 $mutual --only spc.test-unit-ready 2>&1 | grep -q ' passed' && echo ok || echo refused"
 }
 
 t_live_chap_change() {
@@ -315,7 +331,7 @@ fill_chap() {   # fill_chap USER SECRET [MUTUAL_USER MUTUAL_SECRET]
 }
 rediscover() {
     open_discover || return 1
-    at "Host:" 420 0 "key cmd+a; type 127.0.0.1; wait 0.3"
+    at "Host:" 420 0 "key cmd+a; type $PORTAL_HOST; wait 0.3"
     fill_chap "$CHAP_USER" "$CHAP_SECRET" "$MUTUAL_USER" "$MUTUAL_SECRET"
     click_last "Discover" 'wait 5; settle 2'
 }
@@ -323,7 +339,7 @@ rediscover() {
 t_wrong_chap_message() {
     disconnect_target
     open_discover || { echo "Discover dialog did not open"; return 1; }
-    at "Host:" 420 0 "key cmd+a; type 127.0.0.1; wait 0.3"
+    at "Host:" 420 0 "key cmd+a; type $PORTAL_HOST; wait 0.3"
     fill_chap "$CHAP_USER" wrongsecret123
     click_last "Discover" 'wait 5; settle 2'
     connect_target
@@ -337,7 +353,7 @@ t_wrong_chap_message() {
 
 # ---------------------------------------------------------------- run
 
-echo "Cetus UI tests on $VM, target $TARGET_IQN"
+echo "Cetus UI tests: target app in $TARGET_VM ($PORTAL_HOST), initiator in $INITIATOR_VM, target $TARGET_IQN"
 # Start from known credentials: a rebuilt (re-signed) initiator cannot read
 # the previous build's keychain item without a password prompt.
 asuser "security delete-generic-password -s com.cetuslab.cetusiscsi.initiator.chap >/dev/null 2>&1; true"
