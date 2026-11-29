@@ -44,6 +44,8 @@ PASS=0; FAIL=0; FAILED=()
 steps()  { timeout 180 "$MACVM" do "$CUR" -- "$1" >/dev/null 2>&1; }
 screen() { timeout 60 "$MACVM" ocr "$CUR" 2>/dev/null | sed 's/^ *\[[0-9,]*\] //'; }
 shows()  { screen | grep -qiF -- "$1"; }
+# shows_within TEXT SECONDS: the UI updates a moment after input; look again.
+shows_within() { local i; for i in $(seq "${2:-4}"); do shows "$1" && return 0; sleep 1; done; return 1; }
 # guest/asuser: the initiator's machine (disks, logs, I/O); tguest/tuser: the target's.
 guest()  { timeout "${2:-60}" "$MACVM" exec "$INITIATOR_VM" -- sh -c "$1" 2>/dev/null; }
 asuser() { timeout "${2:-60}" "$MACVM" exec "$INITIATOR_VM" --user "$GUEST_USER" -- sh -c "$1" 2>/dev/null; }
@@ -161,7 +163,7 @@ t_create_storage_bad_size() {
     local before; before=$(screen | grep -cE 'disk_[0-9]+')
     # Size field: select it and type 0, then try OK.
     at "Size:" 140 0 "key cmd+a; type 0; key tab; wait 0.5"
-    local msg=0; shows "greater than zero" && msg=1
+    local msg=0; shows_within "greater than zero" 4 && msg=1
     steps 'click? "OK" 1; wait 1.5'
     local still=0; shows "Create Storage" && still=1
     steps 'key escape; wait 0.5; key escape; wait 1'
@@ -176,7 +178,7 @@ t_duplicate_lun() {
     tree "${TARGET_IQN:0:24}" 'wait 1; click "Add LUN"; wait 2'
     shows "LUN Configuration" || { echo "Add LUN sheet did not open"; return 1; }
     at "LUN ID" 110 0 "key cmd+a; type 0; key tab; wait 0.5"
-    local msg=0; shows "already in use" && msg=1
+    local msg=0; shows_within "already in use" 4 && msg=1
     steps 'click "Add LUN" 2; wait 2'
     local open=0; shows "LUN Configuration" && open=1
     local err=0; screen | grep -qiE "already|in use|exists" && err=1
@@ -235,7 +237,7 @@ open_discover() { front "$INITIATOR_APP"; steps 'click "Discover"; wait 2'; show
 t_discover_invalid_host() {
     open_discover || { echo "Discover dialog did not open"; return 1; }
     at "Host:" 420 0 "key cmd+a; type not-an-address; wait 1"
-    local warned=0; shows "valid IPv4" && warned=1
+    local warned=0; shows_within "valid IPv4" 4 && warned=1
     steps 'key return; wait 1.5'
     local still=0; shows "Portal Address" && still=1
     steps 'click? "Cancel" 1; wait 1'
@@ -336,15 +338,28 @@ rediscover() {
     click_last "Discover" 'wait 5; settle 2'
 }
 
+# The target's CHAP secret field (scrolls the target's page to it).
+target_secret() {   # target_secret SECRET
+    front "$TARGET_APP"
+    tree "${TARGET_IQN:0:24}" "wait 1; move 1260 500; scroll -300; wait 0.5; scroll -300; wait 0.5; scroll -300; wait 1"
+    shows "Secret:" || return 1
+    at "Secret:" 560 50 "key cmd+a; key delete; type $1; key tab; wait 2"
+}
+
 t_wrong_chap_message() {
+    # The initiator's saved secret stops matching: the target now expects
+    # another one.  Connecting must say why it failed, not just that it did.
     disconnect_target
-    open_discover || { echo "Discover dialog did not open"; return 1; }
-    at "Host:" 420 0 "key cmd+a; type $PORTAL_HOST; wait 0.3"
-    fill_chap "$CHAP_USER" wrongsecret123
-    click_last "Discover" 'wait 5; settle 2'
+    target_secret wrongsecret123 || { echo "target CHAP fields not found"; return 1; }
+    local before; before=$(ilog | grep -c "authentication failed")
     connect_target
-    local ok=0; screen | grep -qiE "authentication failed" && ok=1
-    rediscover                       # put the right credentials back
+    # On screen (status bar, protocol log), or the same message on the app's
+    # stderr: OCR does not always read the status bar.
+    local ok=0
+    shows_within "authentication failed" 6 && ok=1
+    [ $ok -eq 1 ] || [ "$(ilog | grep -c "authentication failed")" -gt "$before" ] && ok=1
+    [ $ok -eq 1 ] || { [ -n "${SHOTS:-}" ] && mkdir -p "$SHOTS" && screen > "$SHOTS/wrong-chap.screen.txt"; }
+    target_secret "$CHAP_SECRET" || { echo "could not restore the target's secret"; return 1; }
     [ $ok -eq 1 ] || { echo "no authentication-failed message"; return 1; }
     connect_target
     connected || { echo "could not reconnect with the right credentials"; return 1; }
