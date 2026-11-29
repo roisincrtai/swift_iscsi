@@ -11,11 +11,11 @@
 #include <memory>
 #include <chrono>
 
-#include "../../shared/iscsi/iscsi_types.h"
-#include "../../shared/iscsi/iscsi_pdu.h"
-#include "../../shared/iscsi/iscsi_auth.h"
-#include "../../shared/iscsi/iscsi_logger.h"
-#include "../../shared/scsi/scsi_command.h"
+#include "iscsi/iscsi_types.h"
+#include "iscsi/iscsi_pdu.h"
+#include "iscsi/iscsi_auth.h"
+#include "iscsi/iscsi_logger.h"
+#include "scsi/scsi_command.h"
 #include "../config/iscsi_config.h"
 
 // Forward declarations

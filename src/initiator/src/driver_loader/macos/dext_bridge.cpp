@@ -1,6 +1,6 @@
 #include "dext_bridge.h"
 
-#include "../../shared/iscsi/iscsi_logger.h"
+#include "iscsi/iscsi_logger.h"
 #include "../../iscsi/scsi_cdb_decoder.h"
 
 #include <dispatch/dispatch.h>

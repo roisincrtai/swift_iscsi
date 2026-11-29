@@ -1,7 +1,7 @@
 #include "iscsi_initiator.h"
 
 #include "iscsi_session_context.h"
-#include "../../shared/iscsi/iscsi_logger.h"
+#include "iscsi/iscsi_logger.h"
 
 #include <utility>
 

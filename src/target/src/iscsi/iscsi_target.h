@@ -7,7 +7,7 @@
 #include <functional>
 #include <shared_mutex>
 
-#include "../../shared/net/platform.h"
+#include "net/platform.h"
 #include "../iscsi/iscsi_target_session.h"
 
 class IscsiTargetSession;

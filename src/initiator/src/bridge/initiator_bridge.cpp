@@ -3,8 +3,8 @@
 #include "../config/config_manager.h"
 #include "../iscsi/iscsi_initiator.h"
 #include "../iscsi/iscsi_session_context.h"
-#include "../../shared/iscsi/iscsi_logger.h"
-#include "../../shared/scsi/scsi_command.h"
+#include "iscsi/iscsi_logger.h"
+#include "scsi/scsi_command.h"
 
 #ifdef __APPLE__
 #include "../driver_loader/macos/dext_bridge.h"
@@ -1230,7 +1230,7 @@ extern "C" void cetusiscsi_initiator_set_log_callback(void* handle, cetusiscsi_i
     IscsiLogger::instance()->setLogCallback([callback](const LogEntry& entry) {
         std::string levelStr = IscsiLogger::levelToString(entry.level);
 
-        // No fprintf-to-stderr here.  src/shared/iscsi/iscsi_logger.cpp already
+        // No fprintf-to-stderr here.  src/common/iscsi/iscsi_logger.cpp already
         // mirrors every log() call to stderr (shared/ logging is the
         // single source for the launching terminal), so writing again
         // here would produce two identical lines per log entry.

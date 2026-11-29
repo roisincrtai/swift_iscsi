@@ -1,7 +1,7 @@
 #include "iscsi_session_context.h"
 
-#include "../../shared/iscsi/iscsi_logger.h"
-#include "../../shared/scsi/scsi_command.h"
+#include "iscsi/iscsi_logger.h"
+#include "scsi/scsi_command.h"
 
 #include <chrono>
 #include <cstdio>
@@ -17,7 +17,7 @@ constexpr size_t kMaxCmdLowQueueDepth = 4096;
 
 #ifdef __APPLE__
 #include "../driver_loader/macos/dext_bridge.h"
-#include "../../shared/scsi/scsi_opcode_names.h"
+#include "scsi/scsi_opcode_names.h"
 #include "scsi_cdb_decoder.h"
 
 // ─── Page-code name tables ─────────────────────────────────────────────

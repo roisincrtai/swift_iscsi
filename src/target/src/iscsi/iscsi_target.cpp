@@ -4,7 +4,7 @@
 #include "session_context.h"
 #include "../lun/lun_manager.h"
 #include "../config/target_config_manager.h"
-#include "../../shared/iscsi/iscsi_logger.h"
+#include "iscsi/iscsi_logger.h"
 #include <cstdio>
 #include <shared_mutex>
 

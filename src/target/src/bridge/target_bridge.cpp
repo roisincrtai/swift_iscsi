@@ -8,7 +8,7 @@
 #include "../iscsi/iscsi_target.h"
 #include "../iscsi/iscsi_target_session.h"
 #include "../config/target_config_manager.h"
-#include "../../shared/iscsi/iscsi_logger.h"
+#include "iscsi/iscsi_logger.h"
 
 #include <algorithm>
 #include <cstdio>

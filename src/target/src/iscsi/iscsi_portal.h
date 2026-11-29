@@ -5,8 +5,8 @@
 #include <string>
 #include <cstdint>
 
-#include "../../shared/net/tcp_server.h"
-#include "../../shared/iscsi/iscsi_types.h"
+#include "net/tcp_server.h"
+#include "iscsi/iscsi_types.h"
 
 // Forward declarations
 class IscsiTarget;

@@ -51,7 +51,7 @@ build_one() {
 
 declare -a sources
 if [ "$#" -eq 0 ]; then
-    sources=("share/icon/initiator.png" "share/icon/target.png")
+    sources=("src/share/icon/initiator.png" "src/share/icon/target.png")
 else
     sources=("$@")
 fi
@@ -60,19 +60,19 @@ for src in "${sources[@]}"; do
     base="$(basename "$src")"
 
     if [ "$base" = "initator.png" ]; then
-        echo "Error: detected legacy typo filename 'initator.png'. Use 'share/icon/initiator.png'."
+        echo "Error: detected legacy typo filename 'initator.png'. Use 'src/share/icon/initiator.png'."
         exit 1
     fi
 
     case "$base" in
         initiator.png)
-            build_one "$src" "share/icon/cetusiscsi_initiator.iconset" "src/initiator/resources/cetusiscsi_initiator.icns"
+            build_one "$src" "src/share/icon/cetusiscsi_initiator.iconset" "src/initiator/resources/cetusiscsi_initiator.icns"
             ;;
         target.png)
-            build_one "$src" "share/icon/cetusiscsi_target.iconset" "src/target/resources/cetusiscsi_target.icns"
+            build_one "$src" "src/share/icon/cetusiscsi_target.iconset" "src/target/resources/cetusiscsi_target.icns"
             ;;
         *)
-            echo "Error: unsupported icon source '$src'. Use share/icon/initiator.png and/or share/icon/target.png."
+            echo "Error: unsupported icon source '$src'. Use src/share/icon/initiator.png and/or src/share/icon/target.png."
             exit 1
             ;;
     esac

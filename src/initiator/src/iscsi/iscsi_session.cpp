@@ -1,6 +1,6 @@
 #include "iscsi_session.h"
 
-#include "../../shared/iscsi/iscsi_logger.h"
+#include "iscsi/iscsi_logger.h"
 
 #include <algorithm>
 #include <cctype>

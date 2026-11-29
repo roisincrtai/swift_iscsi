@@ -17,7 +17,7 @@ file-backed virtual disks over iSCSI.
   driver on a shared completion ring. The rings carry metadata only: each
   task's data buffer is mapped into the app, so payload is not copied.
 - **Target app** (`src/target/`): SwiftUI front end and a C++ iSCSI target.
-- **Shared code** (`src/shared/`): iSCSI PDUs and authentication, SCSI helpers,
+- **Shared code** (`src/common/`): iSCSI PDUs and authentication, SCSI helpers,
   TCP, platform paths.
 - **`src/tools/posix-istgt/`**: a POSIX port of the istgt target, used as a
   reference target for testing.
@@ -30,7 +30,7 @@ file-backed virtual disks over iSCSI.
   macvm guest.
 - **`src/submodules/macvm/`** (submodule): scriptable macOS guest VMs for
   testing the driver.
-- **`src/scripts/`**: packaging and test scripts; **`share/`**: icons and
+- **`src/scripts/`**: packaging and test scripts; **`src/share/`**: icons and
   design notes.
 
 ## Build

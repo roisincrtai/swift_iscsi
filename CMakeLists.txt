@@ -86,7 +86,7 @@ foreach(CONFIG Release Debug RelWithDebInfo MinSizeRel)
 endforeach()
 
 # Shared C++ library (iSCSI/SCSI protocol + networking)
-add_subdirectory(src/shared)
+add_subdirectory(src/common)
 
 # DriverKit extension (standalone target)
 add_subdirectory(src/driver)

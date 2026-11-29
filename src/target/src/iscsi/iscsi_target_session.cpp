@@ -1,8 +1,8 @@
 #include "iscsi_target_session.h"
 #include "../lun/lun_manager.h"
-#include "../../shared/iscsi/iscsi_logger.h"
-#include "../../shared/scsi/scsi_command.h"
-#include "../../shared/scsi/scsi_opcode_names.h"
+#include "iscsi/iscsi_logger.h"
+#include "scsi/scsi_command.h"
+#include "scsi/scsi_opcode_names.h"
 #include <cstring>
 #include <cstdio>
 #include <algorithm>

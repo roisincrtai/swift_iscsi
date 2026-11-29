@@ -7,9 +7,9 @@
 #include <functional>
 #include <mutex>
 
-#include "../../shared/net/tcp_connection.h"
-#include "../../shared/iscsi/iscsi_types.h"
-#include "../../shared/iscsi/iscsi_pdu.h"
+#include "net/tcp_connection.h"
+#include "iscsi/iscsi_types.h"
+#include "iscsi/iscsi_pdu.h"
 
 // Forward declarations
 class IscsiTargetSession;

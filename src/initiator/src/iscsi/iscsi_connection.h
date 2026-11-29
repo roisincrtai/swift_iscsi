@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../shared/iscsi/iscsi_pdu.h"
-#include "../../shared/net/tcp_connection.h"
+#include "iscsi/iscsi_pdu.h"
+#include "net/tcp_connection.h"
 
 #include <atomic>
 #include <cstdint>

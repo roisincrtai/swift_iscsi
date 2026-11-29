@@ -24,9 +24,9 @@ target_include_directories(scsi-conformance PRIVATE
     ${INITIATOR_DIR}/src/iscsi
     ${INITIATOR_DIR}/src/driver_loader/macos
     ${CMAKE_SOURCE_DIR}/src/driver/macos/CetusISCSIDext
-    ${CMAKE_SOURCE_DIR}/src/shared
-    ${CMAKE_SOURCE_DIR}/src/shared/iscsi
-    ${CMAKE_SOURCE_DIR}/src/shared/net
+    ${CMAKE_SOURCE_DIR}/src/common
+    ${CMAKE_SOURCE_DIR}/src/common/iscsi
+    ${CMAKE_SOURCE_DIR}/src/common/net
 )
 target_link_libraries(scsi-conformance PRIVATE iscsi_shared)
 if(APPLE)

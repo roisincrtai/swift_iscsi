@@ -1,6 +1,6 @@
 #include "config_manager.h"
 
-#include "../../shared/iscsi/iscsi_logger.h"
+#include "iscsi/iscsi_logger.h"
 
 #include <algorithm>
 #include <cctype>

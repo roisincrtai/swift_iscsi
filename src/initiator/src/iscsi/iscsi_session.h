@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../shared/iscsi/iscsi_auth.h"
-#include "../../shared/iscsi/iscsi_pdu.h"
-#include "../../shared/iscsi/iscsi_types.h"
+#include "iscsi/iscsi_auth.h"
+#include "iscsi/iscsi_pdu.h"
+#include "iscsi/iscsi_types.h"
 
 #include <atomic>
 #include <array>

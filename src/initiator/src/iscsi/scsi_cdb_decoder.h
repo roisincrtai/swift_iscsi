@@ -11,7 +11,7 @@
 // The format mirrors the per-opcode log lines the target emits in
 // src/target/src/iscsi/iscsi_target_session.cpp so that initiator + target
 // logs can be visually paired.  We deliberately do NOT depend on any
-// src/target/ or src/shared/ code — the decoder is initiator-side only.
+// src/target/ or src/common/ code — the decoder is initiator-side only.
 //
 // Unknown opcodes fall back to a hex dump of the CDB so anything we
 // don't explicitly decode is still identifiable in the log.

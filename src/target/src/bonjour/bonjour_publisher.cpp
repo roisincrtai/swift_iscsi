@@ -1,6 +1,6 @@
 #include "bonjour_publisher.h"
 
-#include "../../shared/iscsi/iscsi_logger.h"
+#include "iscsi/iscsi_logger.h"
 
 #include <algorithm>
 #include <chrono>
