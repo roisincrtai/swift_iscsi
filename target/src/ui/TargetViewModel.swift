@@ -86,6 +86,15 @@ private func cetusiscsi_runtime_get_target_info(
     _ listenPort: UnsafeMutablePointer<UInt16>?,
     _ chapRequired: UnsafeMutablePointer<Bool>?
 ) -> Bool
+@_silgen_name("cetusiscsi_runtime_get_target_auth")
+private func cetusiscsi_runtime_get_target_auth(
+    _ handle: UnsafeMutableRawPointer?, _ index: Int32,
+    _ chapUser: UnsafeMutablePointer<CChar>?, _ chapUserLen: Int32,
+    _ chapSecret: UnsafeMutablePointer<CChar>?, _ chapSecretLen: Int32,
+    _ mutualEnabled: UnsafeMutablePointer<Bool>?,
+    _ mutualUser: UnsafeMutablePointer<CChar>?, _ mutualUserLen: Int32,
+    _ mutualSecret: UnsafeMutablePointer<CChar>?, _ mutualSecretLen: Int32
+) -> Bool
 @_silgen_name("cetusiscsi_runtime_get_disk_count")
 private func cetusiscsi_runtime_get_disk_count(_ handle: UnsafeMutableRawPointer?) -> Int32
 @_silgen_name("cetusiscsi_runtime_get_disk_info")
@@ -603,13 +612,21 @@ class TargetViewModel: ObservableObject {
             let alias = String(cString: aliasBuf)
             let listenAddr = String(cString: listenAddrBuf)
 
+            // CHAP settings, so the detail view shows (and re-saves) the
+            // real values rather than blanks.
+            var userBuf = [CChar](repeating: 0, count: 512), secretBuf = [CChar](repeating: 0, count: 512)
+            var mUserBuf = [CChar](repeating: 0, count: 512), mSecretBuf = [CChar](repeating: 0, count: 512)
+            var mutualEnabled = false
+            _ = cetusiscsi_runtime_get_target_auth(runtimeHandle, i, &userBuf, 512, &secretBuf, 512,
+                                                   &mutualEnabled, &mUserBuf, 512, &mSecretBuf, 512)
+
             var target = IscsiTarget(
                 id: iqn, alias: alias,
                 listenAddress: listenAddr, listenPort: listenPort,
                 chapRequired: chapRequired,
-                chapUsername: "", chapSecret: "",
-                mutualChapEnabled: false,
-                mutualChapUsername: "", mutualChapSecret: ""
+                chapUsername: String(cString: userBuf), chapSecret: String(cString: secretBuf),
+                mutualChapEnabled: mutualEnabled,
+                mutualChapUsername: String(cString: mUserBuf), mutualChapSecret: String(cString: mSecretBuf)
             )
 
             // Load LUNs for this target
@@ -908,6 +925,10 @@ class TargetViewModel: ObservableObject {
               let disk = disks.first(where: { $0.id == diskId })
         else {
             addLog("Failed to add LUN: target or disk not found", level: .error)
+            return
+        }
+        if targets[targetIndex].luns.contains(where: { $0.id == lunNumber }) {
+            addLog("Failed to add LUN: LUN \(lunNumber) already exists on \(targetId)", level: .error)
             return
         }
 

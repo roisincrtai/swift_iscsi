@@ -61,6 +61,7 @@ set(TARGET_SWIFT_SOURCES
     # Shared UI helpers (used by both target and initiator)
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared/ui/RealtimePlotView.swift
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared/ui/FormatHelpers.swift
+    ${CMAKE_CURRENT_SOURCE_DIR}/../shared/ui/StandardMenus.swift
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared/logging/LogFormatting.swift
 
     # Config (Swift-side JSON persistence — matches Qt TargetConfigManager)

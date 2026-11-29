@@ -19,9 +19,28 @@ struct CreateDiskSheet: View {
     @State private var tapeFilePath: String = ""
     @State private var tapePdDevice: String = ""
 
+    /// Storage IDs are unique; a size is needed for every type that creates
+    /// its own backing (RAM, new virtual disk, RAM/file tape).
+    private var idInUse: Bool {
+        let id = storageId.trimmingCharacters(in: .whitespaces)
+        return viewModel.disks.contains { $0.id == id }
+    }
+    private var needsSize: Bool {
+        switch selectedType {
+        case .ram, .virtual: return true
+        case .tape: return tapeBackend != 2
+        default: return false
+        }
+    }
+    var validationMessage: String? {
+        if storageId.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter a storage ID." }
+        if idInUse { return "A storage with this ID already exists." }
+        if needsSize && size <= 0 { return "The size must be greater than zero." }
+        return nil
+    }
+
     var isValid: Bool {
-        !storageId.trimmingCharacters(in: .whitespaces).isEmpty &&
-            validatePathsForType()
+        validationMessage == nil && validatePathsForType()
     }
 
     private func validatePathsForType() -> Bool {
@@ -242,10 +261,16 @@ struct CreateDiskSheet: View {
 
             // Button bar (Qt: QDialogButtonBox Ok|Cancel)
             HStack {
+                if let message = validationMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("OK") {
+                    guard isValid else { return }
                     let filePath = getFilePathForType()
                     viewModel.addDisk(
                         id: storageId,

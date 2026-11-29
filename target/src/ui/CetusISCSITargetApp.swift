@@ -35,7 +35,6 @@ final class CetusISCSIMenuController: NSObject, NSApplicationDelegate {
     private let mainWindowCloseDelegate = MainWindowCloseDelegate()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        installMinimalMainMenu()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -49,36 +48,8 @@ final class CetusISCSIMenuController: NSObject, NSApplicationDelegate {
         }
     }
 
-    func installMinimalMainMenu() {
-        let appName = "Cetus iSCSI Target"
 
-        let mainMenu = NSMenu(title: "MainMenu")
-        let appMenuItem = NSMenuItem()
-        mainMenu.addItem(appMenuItem)
-
-        let appMenu = NSMenu(title: appName)
-
-        let aboutItem = NSMenuItem(
-            title: "About \(appName)",
-            action: #selector(showAboutPanel),
-            keyEquivalent: ""
-        )
-        aboutItem.target = self
-        appMenu.addItem(aboutItem)
-
-        let preferencesItem = NSMenuItem(
-            title: "Preferences...",
-            action: #selector(openPreferences),
-            keyEquivalent: ","
-        )
-        preferencesItem.target = self
-        appMenu.addItem(preferencesItem)
-
-        appMenuItem.submenu = appMenu
-        NSApplication.shared.mainMenu = mainMenu
-    }
-
-    @objc private func showAboutPanel() {
+    @objc func showAboutPanel() {
         // Read version from bundle (falls back to hardcoded if missing)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
@@ -109,7 +80,7 @@ final class CetusISCSIMenuController: NSObject, NSApplicationDelegate {
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
-    @objc private func openPreferences() {
+    @objc func openPreferences() {
         viewModel?.showSettingsSheet = true
     }
 }
@@ -127,7 +98,6 @@ struct CetusISCSITargetApp: App {
                     .frame(minWidth: 860, minHeight: 540)
                     .onAppear {
                         menuController.viewModel = viewModel
-                        menuController.installMinimalMainMenu()
                     }
 
                 WindowAccessor { window in
@@ -137,5 +107,10 @@ struct CetusISCSITargetApp: App {
             }
         }
         .defaultSize(width: 1197, height: 757)
+        .commands {
+            CetusStandardCommands(appName: "Cetus iSCSI Target",
+                                  about: { menuController.showAboutPanel() },
+                                  settings: { menuController.openPreferences() })
+        }
     }
 }

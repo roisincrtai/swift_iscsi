@@ -32,6 +32,7 @@ set(INITIATOR_CPP_SOURCES
 set(INITIATOR_SWIFT_SOURCES
     ${CMAKE_SOURCE_DIR}/shared/ui/RealtimePlotView.swift
     ${CMAKE_SOURCE_DIR}/shared/ui/FormatHelpers.swift
+    ${CMAKE_SOURCE_DIR}/shared/ui/StandardMenus.swift
     ${CMAKE_SOURCE_DIR}/shared/logging/LogFormatting.swift
 
     src/initiator_app.swift

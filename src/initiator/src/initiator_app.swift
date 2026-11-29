@@ -57,7 +57,6 @@ final class CetusISCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
     private var sigtermSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        installMainMenu()
         installSignalHandlers()
     }
 
@@ -101,7 +100,7 @@ final class CetusISCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
 
         window.identifier = NSUserInterfaceItemIdentifier("CetusISCSIInitiatorMainWindow")
         window.styleMask.insert([.titled, .closable, .miniaturizable, .resizable])
-        window.minSize = NSSize(width: 1100, height: 720)
+        window.minSize = NSSize(width: 860, height: 540)
         window.isMovable = true
         window.isMovableByWindowBackground = true
         window.level = .normal
@@ -111,36 +110,8 @@ final class CetusISCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
         }
     }
 
-    func installMainMenu() {
-        let appName = "Cetus iSCSI Initiator"
 
-        let mainMenu = NSMenu(title: "MainMenu")
-        let appMenuItem = NSMenuItem()
-        mainMenu.addItem(appMenuItem)
-
-        let appMenu = NSMenu(title: appName)
-
-        let aboutItem = NSMenuItem(
-            title: "About \(appName)",
-            action: #selector(showAboutPanel),
-            keyEquivalent: ""
-        )
-        aboutItem.target = self
-        appMenu.addItem(aboutItem)
-
-        let preferencesItem = NSMenuItem(
-            title: "Preferences...",
-            action: #selector(openPreferences),
-            keyEquivalent: ","
-        )
-        preferencesItem.target = self
-        appMenu.addItem(preferencesItem)
-
-        appMenuItem.submenu = appMenu
-        NSApplication.shared.mainMenu = mainMenu
-    }
-
-    @objc private func showAboutPanel() {
+    @objc func showAboutPanel() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
 
@@ -170,7 +141,7 @@ final class CetusISCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
-    @objc private func openPreferences() {
+    @objc func openPreferences() {
         controller?.showSettingsSheet = true
     }
 }
@@ -188,7 +159,6 @@ struct CetusISCSIInitiatorApp: App {
                     .frame(minWidth: 860, minHeight: 540)
                     .onAppear {
                         menuController.controller = controller
-                        menuController.installMainMenu()
                         controller.onAppear()
                     }
                     .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
@@ -202,6 +172,11 @@ struct CetusISCSIInitiatorApp: App {
             }
         }
         .defaultSize(width: 1200, height: 780)
+        .commands {
+            CetusStandardCommands(appName: "Cetus iSCSI Initiator",
+                                  about: { menuController.showAboutPanel() },
+                                  settings: { menuController.openPreferences() })
+        }
         .windowResizability(.contentMinSize)
     }
 }

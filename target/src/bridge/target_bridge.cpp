@@ -556,6 +556,26 @@ extern "C" bool cetusiscsi_runtime_get_target_info(void* handle, int index,
     return true;
 }
 
+extern "C" bool cetusiscsi_runtime_get_target_auth(void* handle, int index,
+                                                char* chap_user_buf, int chap_user_len,
+                                                char* chap_secret_buf, int chap_secret_len,
+                                                bool* mutual_enabled,
+                                                char* mutual_user_buf, int mutual_user_len,
+                                                char* mutual_secret_buf, int mutual_secret_len) {
+    if (!handle) return false;
+    TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
+    std::lock_guard<std::mutex> guard(runtime->lock);
+    const auto& configs = runtime->configManager->targetConfigs();
+    if (index < 0 || index >= static_cast<int>(configs.size())) return false;
+    const auto& a = configs[index].authConfig;
+    safe_strncpy(chap_user_buf, chap_user_len, a.chapUsername);
+    safe_strncpy(chap_secret_buf, chap_secret_len, a.chapSecret);
+    if (mutual_enabled) *mutual_enabled = a.mutualChapEnabled;
+    safe_strncpy(mutual_user_buf, mutual_user_len, a.mutualChapUsername);
+    safe_strncpy(mutual_secret_buf, mutual_secret_len, a.mutualChapSecret);
+    return true;
+}
+
 extern "C" int cetusiscsi_runtime_get_disk_count(void* handle) {
     if (!handle) return 0;
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);

@@ -62,6 +62,13 @@ bool cetusiscsi_runtime_get_target_info(void* handle, int index,
                                      char* listen_addr_buf, int listen_addr_buf_len,
                                      uint16_t* listen_port,
                                      bool* chap_required);
+// CHAP settings of target `index` (same order as get_target_info).
+bool cetusiscsi_runtime_get_target_auth(void* handle, int index,
+                                        char* chap_user_buf, int chap_user_len,
+                                        char* chap_secret_buf, int chap_secret_len,
+                                        bool* mutual_enabled,
+                                        char* mutual_user_buf, int mutual_user_len,
+                                        char* mutual_secret_buf, int mutual_secret_len);
 int cetusiscsi_runtime_get_disk_count(void* handle);
 bool cetusiscsi_runtime_get_disk_info(void* handle, int index,
                                    char* disk_id_buf, int disk_id_buf_len,

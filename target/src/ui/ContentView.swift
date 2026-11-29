@@ -175,6 +175,7 @@ struct ToolbarView: View {
                 if let diskId = viewModel.selectedDiskId {
                     viewModel.removeDisk(id: diskId)
                     viewModel.selectedDiskId = nil
+                    viewModel.selectedTreeItem = .storageFolder
                 }
             } label: {
                 Label("Delete Storage", systemImage: "minus")
@@ -200,6 +201,7 @@ struct ToolbarView: View {
                 if let targetId = viewModel.selectedTargetId {
                     viewModel.removeTarget(id: targetId)
                     viewModel.selectedTargetId = nil
+                    viewModel.selectedTreeItem = .targetsFolder
                 }
             } label: {
                 Label("Delete Target", systemImage: "minus")
@@ -225,6 +227,7 @@ struct ToolbarView: View {
             Button {
                 if let ctx = selectedLunContext {
                     viewModel.removeLUN(targetId: ctx.targetId, lunId: ctx.lunId)
+                    viewModel.selectedTreeItem = .target(id: ctx.targetId)
                 }
             } label: {
                 Label("Delete LUN", systemImage: "minus")

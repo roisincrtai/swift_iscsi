@@ -11,9 +11,23 @@ struct CreateLunSheet: View {
     @State private var selectedDiskId: String = ""
     @State private var readOnly: Bool = false
 
-    var isValid: Bool {
-        UInt64(lunNumber) != nil && !selectedDiskId.isEmpty
+    private var lunInUse: Bool {
+        guard let n = UInt64(lunNumber.trimmingCharacters(in: .whitespaces)),
+              let target = viewModel.targets.first(where: { $0.id == targetId }) else { return false }
+        return target.luns.contains { UInt64($0.id) == n }
     }
+
+    var validationMessage: String? {
+        guard let n = UInt64(lunNumber.trimmingCharacters(in: .whitespaces)), n <= 255 else {
+            return "The LUN ID must be a number from 0 to 255."
+        }
+        _ = n
+        if lunInUse { return "LUN \(lunNumber) is already in use on this target." }
+        if selectedDiskId.isEmpty { return "Choose a disk." }
+        return nil
+    }
+
+    var isValid: Bool { validationMessage == nil }
 
     private var nextAvailableLunId: String {
         if let target = viewModel.targets.first(where: { $0.id == targetId }) {
@@ -46,14 +60,16 @@ struct CreateLunSheet: View {
             Form {
                 Section("LUN Configuration") {
                     LabeledContent("LUN ID") {
-                        TextField("0", text: $lunNumber)
+                        TextField("LUN ID", text: $lunNumber, prompt: Text("0"))
+                            .labelsHidden()
                             .textFieldStyle(.roundedBorder)
                             .monospacedDigit()
                             .frame(width: 96)
                     }
 
                     LabeledContent("Alias") {
-                        TextField("Optional friendly name", text: $alias)
+                        TextField("Alias", text: $alias, prompt: Text("Optional friendly name"))
+                            .labelsHidden()
                             .textFieldStyle(.roundedBorder)
                             .frame(maxWidth: .infinity)
                     }
@@ -80,6 +96,7 @@ struct CreateLunSheet: View {
                                 }
                             }
                             .pickerStyle(.menu)
+                            .labelsHidden()
                             .frame(minWidth: 320, maxWidth: .infinity, alignment: .leading)
                             .help(selectedDisk.map(diskDisplayName(_:)) ?? "")
                         }
@@ -99,10 +116,16 @@ struct CreateLunSheet: View {
             }
 
             HStack {
+                if let message = validationMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Add LUN") {
+                    guard isValid else { return }
                     viewModel.addLUNToTarget(
                         targetId: targetId,
                         lunNumber: lunNumber,
