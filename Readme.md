@@ -64,6 +64,19 @@ cmake --preset macos -DCODE_SIGN_IDENTITY="<your signing identity>"
 `src/submodules/macvm/` is not part of this build. Fetch it with
 `git submodule update --init` and see its own README.
 
+## Distribute (Mac App Store)
+
+```sh
+src/scripts/macos/distribute.sh --initiator-profile I.provisionprofile \
+    --driver-profile D.provisionprofile --target-profile T.provisionprofile --build 1
+```
+
+Builds both apps, embeds the driver and the provisioning profiles, signs with
+your Apple Distribution identity, and writes a signed `.app` and installer
+`.pkg` per app to `build/appstore/` for Transporter or `xcrun altool`.
+`--check` only verifies that profiles, identities and entitlements match;
+`--help` lists the options.
+
 ## Test
 
 ```sh
