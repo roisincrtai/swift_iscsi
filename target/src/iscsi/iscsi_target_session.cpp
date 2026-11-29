@@ -455,19 +455,37 @@ void IscsiTargetSession::handleLoginRequest(const IscsiPdu& pdu) {
     }
 
     // Handle login stages
+    auto rejectAuthentication = [&](uint8_t stage) {
+        // Status class 2 (initiator error), detail 1: authentication failure.
+        IscsiPdu response = createLoginResponse(pdu, 2, 1, stage, stage, false);
+        if (m_sendCallback) {
+            m_sendCallback(serializePduForWire(response));
+        }
+        log("Login", "Login rejected: authentication failure");
+        requestDisconnect();
+    };
+
     if (initiatorCSG == static_cast<uint8_t>(LoginStage::OperationalNegotiation) &&
         m_currentLoginStage == LoginStage::SecurityNegotiation) {
         IscsiLogger::instance()->debug("Login", "Initiator skipped security stage, syncing to operational");
+        // Picks up TargetName / SessionType (and so this target's auth policy).
         processSecurityNegotiation(pdu, params);
+        if (m_authConfig.chapRequired && !m_authCompleted) {
+            rejectAuthentication(initiatorCSG);
+            return;
+        }
         m_authCompleted = true;
         m_currentLoginStage = LoginStage::OperationalNegotiation;
     }
 
     if (initiatorCSG == static_cast<uint8_t>(LoginStage::SecurityNegotiation)) {
         IscsiLogger::instance()->debug("Login", "Processing security negotiation stage");
-        processSecurityNegotiation(pdu, params);
+        if (!processSecurityNegotiation(pdu, params)) {
+            rejectAuthentication(initiatorCSG);
+            return;
+        }
 
-        if (m_authCompleted || !m_authConfig.chapRequired) {
+        if (m_authCompleted && initiatorTransit) {
             IscsiLogger::instance()->debug("Login", "Auth completed, transitioning to operational negotiation");
             IscsiPdu response = createLoginResponse(pdu, 0, 0,
                 static_cast<uint8_t>(LoginStage::SecurityNegotiation),
@@ -498,6 +516,13 @@ void IscsiTargetSession::handleLoginRequest(const IscsiPdu& pdu) {
                 static_cast<uint8_t>(LoginStage::FullFeaturePhase), true);
             if (m_sendCallback) {
                 m_sendCallback(serializePduForWire(response));
+            }
+
+            // Full Feature Phase from here on: switch the negotiated digests on.
+            m_activeHeaderDigest = m_pendingHeaderDigest;
+            m_activeDataDigest = m_pendingDataDigest;
+            if (m_digestNegotiatedCallback) {
+                m_digestNegotiatedCallback(m_activeHeaderDigest, m_activeDataDigest);
             }
 
             setState(SessionState::LoggedIn);
@@ -532,7 +557,7 @@ void IscsiTargetSession::handleLoginRequest(const IscsiPdu& pdu) {
     }
 }
 
-void IscsiTargetSession::processSecurityNegotiation(const IscsiPdu& /*pdu*/,
+bool IscsiTargetSession::processSecurityNegotiation(const IscsiPdu& /*pdu*/,
                                                     const std::map<std::string, std::string>& params)
 {
     auto it = params.find("InitiatorName");
@@ -562,34 +587,109 @@ void IscsiTargetSession::processSecurityNegotiation(const IscsiPdu& /*pdu*/,
         }
     }
 
-    if (m_authConfig.chapRequired && !m_authCompleted) {
-        it = params.find("CHAP_R");
-        if (it != params.end()) {
-            IscsiLogger::instance()->debug("Login", "CHAP response received, validating");
-            std::string chapR = it->second;
-            if (m_chapAuth.validateInitiatorResponse(IscsiChapAuth::hexStringToBytes(chapR))) {
-                m_authCompleted = true;
-                log("Login", "CHAP authentication successful");
-
-                if (m_authConfig.mutualChapEnabled) {
-                    ByteArray mutualSecret(m_authConfig.mutualChapSecret.begin(), m_authConfig.mutualChapSecret.end());
-                    if (m_chapAuth.validateInitiatorResponse(mutualSecret)) {
-                        log("Login", "Mutual CHAP authentication successful");
-                    }
-                }
-            } else {
-                log("Login", "CHAP authentication failed");
-            }
-        } else {
-            uint8_t identifier = m_chapAuth.generateIdentifier();
-            ByteArray challenge = m_chapAuth.generateChallenge();
-            m_chapAuth.setTargetChallenge(identifier, challenge);
-            log("Login", "Sending CHAP challenge");
+    m_securityKeys.clear();
+    auto listContains = [](const std::string& list, const std::string& item) {
+        size_t start = 0;
+        while (start <= list.size()) {
+            size_t comma = list.find(',', start);
+            std::string v = list.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+            if (v == item) return true;
+            if (comma == std::string::npos) break;
+            start = comma + 1;
         }
-    } else if (!m_authConfig.chapRequired) {
-        m_authCompleted = true;
-        log("Login", "CHAP not required");
+        return false;
+    };
+    const bool haveChapCredentials = !m_authConfig.chapUsername.empty() && !m_authConfig.chapSecret.empty();
+
+    // 1. AuthMethod (first security PDU).
+    auto am = params.find("AuthMethod");
+    if (am != params.end() && m_chapPhase == ChapPhase::None && !m_authCompleted) {
+        if (m_authConfig.chapRequired) {
+            if (!listContains(am->second, "CHAP") || !haveChapCredentials) {
+                log("Login", "CHAP required but not offered (AuthMethod=" + am->second + ")");
+                return false;
+            }
+            m_securityKeys.push_back("AuthMethod=CHAP");
+            m_chapPhase = ChapPhase::WaitAlgorithm;
+        } else if (listContains(am->second, "None")) {
+            m_securityKeys.push_back("AuthMethod=None");
+            m_authCompleted = true;
+            log("Login", "CHAP not required");
+        } else if (listContains(am->second, "CHAP") && haveChapCredentials) {
+            m_securityKeys.push_back("AuthMethod=CHAP");
+            m_chapPhase = ChapPhase::WaitAlgorithm;
+        } else {
+            m_securityKeys.push_back("AuthMethod=Reject");
+            log("Login", "No acceptable AuthMethod in " + am->second);
+            return false;
+        }
+    } else if (am == params.end() && m_chapPhase == ChapPhase::None && !m_authCompleted
+               && !m_authConfig.chapRequired) {
+        m_authCompleted = true;     // no authentication offered or needed
     }
+
+    // 2. CHAP_A: agree on MD5 and send the challenge.  Some initiators send
+    //    it in the same PDU as AuthMethod.
+    auto ca = params.find("CHAP_A");
+    if (m_chapPhase == ChapPhase::WaitAlgorithm && ca != params.end()) {
+        if (!listContains(ca->second, "5")) {
+            log("Login", "CHAP_A " + ca->second + " does not include MD5 (5)");
+            return false;
+        }
+        m_chapIdentifier = m_chapAuth.generateIdentifier();
+        m_chapChallenge = m_chapAuth.generateChallenge(16);
+        m_securityKeys.push_back("CHAP_A=5");
+        m_securityKeys.push_back("CHAP_I=" + std::to_string(m_chapIdentifier));
+        m_securityKeys.push_back("CHAP_C=" + IscsiChapAuth::bytesToHexString(m_chapChallenge));
+        m_chapPhase = ChapPhase::WaitResponse;
+        log("Login", "Sending CHAP challenge");
+        return true;
+    }
+
+    // 3. CHAP_N / CHAP_R: verify the initiator, then answer its challenge
+    //    when it asks for mutual authentication.
+    if (m_chapPhase == ChapPhase::WaitResponse) {
+        auto cn = params.find("CHAP_N");
+        auto cr = params.find("CHAP_R");
+        if (cn == params.end() || cr == params.end()) {
+            log("Login", "CHAP response missing CHAP_N or CHAP_R");
+            return false;
+        }
+        const ByteArray expected = IscsiChapAuth::md5Hash(m_chapIdentifier, m_authConfig.chapSecret, m_chapChallenge);
+        const ByteArray response = IscsiChapAuth::hexStringToBytes(cr->second);
+        if (cn->second != m_authConfig.chapUsername || response != expected) {
+            log("Login", "CHAP authentication failed for user " + cn->second);
+            return false;
+        }
+        log("Login", "CHAP authentication successful");
+
+        auto ci = params.find("CHAP_I");
+        auto cc = params.find("CHAP_C");
+        if (ci != params.end() || cc != params.end()) {
+            if (ci == params.end() || cc == params.end()
+                || m_authConfig.mutualChapUsername.empty() || m_authConfig.mutualChapSecret.empty()) {
+                log("Login", "Initiator asked for mutual CHAP, which is not configured for this target");
+                return false;
+            }
+            const ByteArray initiatorChallenge = IscsiChapAuth::hexStringToBytes(cc->second);
+            int initiatorId = -1;
+            try { initiatorId = std::stoi(ci->second, nullptr, 0); } catch (...) {}
+            // Refuse a reflected challenge (RFC 7143 §12.1.3) and nonsense.
+            if (initiatorId < 0 || initiatorId > 255 || initiatorChallenge.empty()
+                || initiatorChallenge == m_chapChallenge) {
+                log("Login", "Mutual CHAP challenge rejected");
+                return false;
+            }
+            const ByteArray answer = IscsiChapAuth::md5Hash(static_cast<uint8_t>(initiatorId),
+                                                            m_authConfig.mutualChapSecret, initiatorChallenge);
+            m_securityKeys.push_back("CHAP_N=" + m_authConfig.mutualChapUsername);
+            m_securityKeys.push_back("CHAP_R=" + IscsiChapAuth::bytesToHexString(answer));
+            log("Login", "Mutual CHAP: answered the initiator's challenge");
+        }
+        m_authCompleted = true;
+        m_chapPhase = ChapPhase::None;
+    }
+    return true;
 }
 
 void IscsiTargetSession::processOperationalNegotiation(const IscsiPdu& /*pdu*/,
@@ -757,12 +857,13 @@ void IscsiTargetSession::processOperationalNegotiation(const IscsiPdu& /*pdu*/,
         IscsiLogger::instance()->debug("Login", "DataDigest = " + chosen + " (offered: " + offer + ")");
     }
 
-    if (params.find("HeaderDigest") != params.end() || params.find("DataDigest") != params.end()) {
-        m_activeHeaderDigest = headerDigestEnabled;
-        m_activeDataDigest = dataDigestEnabled;
-        if (m_digestNegotiatedCallback) {
-            m_digestNegotiatedCallback(headerDigestEnabled, dataDigestEnabled);
-        }
+    // Digests take effect once login completes (RFC 7143 §13.1): the Login
+    // Responses themselves carry none.  Applied after the final response.
+    if (params.find("HeaderDigest") != params.end()) {
+        m_pendingHeaderDigest = headerDigestEnabled;
+    }
+    if (params.find("DataDigest") != params.end()) {
+        m_pendingDataDigest = dataDigestEnabled;
     }
 
     it = params.find("DefaultTime2Wait");
@@ -843,29 +944,11 @@ IscsiPdu IscsiTargetSession::createLoginResponse(const IscsiPdu& request, uint8_
     textData.push_back('\0');
 
     if (currentStage == static_cast<uint8_t>(LoginStage::SecurityNegotiation)) {
-        if (m_authConfig.chapRequired && !m_authCompleted) {
-            std::string authMethod = "AuthMethod=CHAP";
-            textData.insert(textData.end(), authMethod.begin(), authMethod.end());
-            textData.push_back('\0');
-
-            std::string chapI = "CHAP_I=1";
-            textData.insert(textData.end(), chapI.begin(), chapI.end());
-            textData.push_back('\0');
-
-            ByteArray challenge = m_chapAuth.generateChallenge();
-            std::string chapC = "CHAP_C=0x";
-            char hex[3];
-            for (uint8_t c : challenge) {
-                std::snprintf(hex, sizeof(hex), "%02x", c);
-                chapC += hex;
-            }
-            textData.insert(textData.end(), chapC.begin(), chapC.end());
-            textData.push_back('\0');
-        } else {
-            std::string authMethod = "AuthMethod=None";
-            textData.insert(textData.end(), authMethod.begin(), authMethod.end());
+        for (const std::string& kv : m_securityKeys) {
+            textData.insert(textData.end(), kv.begin(), kv.end());
             textData.push_back('\0');
         }
+        m_securityKeys.clear();
     } else if (currentStage == static_cast<uint8_t>(LoginStage::OperationalNegotiation)) {
         for (const auto& [key, value] : m_negotiatedOpParams) {
             std::string paramStr = key + "=" + value;
@@ -918,7 +1001,44 @@ void IscsiTargetSession::handleScsiCommand(const IscsiPdu& pdu) {
     }
 
     beginTrackedScsiCommand();
+    {
+        CommandTransfer ct;
+        ct.edtl = pdu.expectedDataTransferLength();
+        ct.read = (pdu.flags() & 0x40) != 0;
+        ct.write = (pdu.flags() & 0x20) != 0;
+        std::lock_guard<std::mutex> lock(m_commandTransfersMutex);
+        m_commandTransfers[pdu.initiatorTaskTag()] = ct;
+    }
 
+    // Commands other than block writes (WRITE AND VERIFY goes through the
+    // block-write path) read their parameter data from the
+    // command's data segment; collect the whole Data-Out buffer first
+    // (unsolicited Data-Out and/or R2T) when only part of it came along.
+    const uint32_t edtl = pdu.expectedDataTransferLength();
+    const uint8_t op = static_cast<uint8_t>(pdu.getField8At(12));
+    const bool needsBuffer =
+        op == static_cast<uint8_t>(ScsiOpcode::ModeSelect6) ||
+        op == static_cast<uint8_t>(ScsiOpcode::ModeSelect10) ||
+        op == static_cast<uint8_t>(ScsiOpcode::WriteSame10) ||
+        op == static_cast<uint8_t>(ScsiOpcode::WriteSame16) ||
+        op == static_cast<uint8_t>(ScsiOpcode::Unmap);
+    if (needsBuffer && (pdu.flags() & 0x20) && pdu.dataSegment().size() < edtl) {
+        const uint8_t* lb = pdu.lun();
+        PendingWrite pw;
+        pw.lun = (static_cast<uint64_t>(lb[0]) << 8) | static_cast<uint64_t>(lb[1]);
+        pw.expectedLength = edtl;
+        pw.initiatorTaskTag = pdu.initiatorTaskTag();
+        pw.r2tSN = 0;
+        pw.outstandingR2Ts = 0;
+        pw.nextR2TOffset = 0;
+        pw.deferredCommand = std::make_shared<IscsiPdu>(pdu);
+        startDataOutCollection(std::move(pw), pdu);
+        return;
+    }
+    dispatchScsiCommand(pdu);
+}
+
+void IscsiTargetSession::dispatchScsiCommand(const IscsiPdu& pdu) {
     // Extract CDB from BHS
     ByteArray cdb(16, 0);
     for (int i = 0; i < 16; ++i) {
@@ -1423,13 +1543,22 @@ void IscsiTargetSession::processScsiRead(const IscsiPdu& pdu, const ByteArray& c
         return;
     }
 
-    uint32_t blockSize = m_lunManager->blockSize(lun);
     uint64_t lba = 0;
     uint32_t transferLength = 0;
     parseLbaAndLength(cdb, lba, transferLength);
-    uint32_t totalBytes = transferLength * blockSize;
-
     uint32_t itt = pdu.initiatorTaskTag();
+
+    const uint64_t blocks = m_lunManager->blockCount(lun);
+    if (lba > blocks || transferLength > blocks - lba) {
+        sendScsiResponse(itt, static_cast<uint8_t>(ScsiStatus::CheckCondition), 0,
+                        buildSenseData(0x05, 0x21, 0x00));  // LOGICAL BLOCK ADDRESS OUT OF RANGE
+        return;
+    }
+    if (transferLength == 0) {
+        sendScsiResponse(itt, static_cast<uint8_t>(ScsiStatus::Good), 0, ByteArray());
+        return;
+    }
+
     ByteArray data = m_lunManager->readBlocks(lun, lba, transferLength);
 
     if (data.empty() && transferLength > 0) {
@@ -1470,6 +1599,25 @@ void IscsiTargetSession::processScsiWrite(const IscsiPdu& pdu, const ByteArray& 
     ByteArray immediateData = pdu.dataSegment();
     uint32_t itt = pdu.initiatorTaskTag();
 
+    const uint64_t blocks = m_lunManager->blockCount(lun);
+    if (lba > blocks || transferLength > blocks - lba) {
+        // Unsolicited Data-Out that may follow has no pending write and is dropped.
+        sendScsiResponse(itt, static_cast<uint8_t>(ScsiStatus::CheckCondition), 0,
+                        buildSenseData(0x05, 0x21, 0x00));  // LOGICAL BLOCK ADDRESS OUT OF RANGE
+        return;
+    }
+    if (totalBytes == 0) {
+        sendScsiResponse(itt, static_cast<uint8_t>(ScsiStatus::Good), 0, ByteArray());
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_commandTransfersMutex);
+        auto it = m_commandTransfers.find(itt);
+        if (it != m_commandTransfers.end()) {
+            it->second.transferred = std::min(totalBytes, it->second.edtl);
+        }
+    }
+
     if (!immediateData.empty() && static_cast<uint32_t>(immediateData.size()) >= totalBytes) {
         // All data arrived as immediate data — truncate to exact transfer length (matching Qt .left())
         ByteArray writeData(immediateData.begin(), immediateData.begin() + totalBytes);
@@ -1477,7 +1625,6 @@ void IscsiTargetSession::processScsiWrite(const IscsiPdu& pdu, const ByteArray& 
         return;
     }
 
-    // Set up pending write for R2T
     PendingWrite pending;
     pending.cdb = cdb;
     pending.lun = lun;
@@ -1486,31 +1633,60 @@ void IscsiTargetSession::processScsiWrite(const IscsiPdu& pdu, const ByteArray& 
     pending.r2tSN = 0;
     pending.outstandingR2Ts = 0;
     pending.nextR2TOffset = 0;
-    pending.data.reserve(totalBytes);
+    startDataOutCollection(std::move(pending), pdu);
+}
 
-    if (!immediateData.empty()) {
-        pending.data = immediateData;
-        pending.data.reserve(totalBytes);
+// RFC 7143 §4.2.5.2 / §13.10 / §13.11: with InitialR2T=No the initiator may
+// send unsolicited data (immediate + Data-Out with TTT 0xFFFFFFFF) up to
+// FirstBurstLength; the command's F bit says no unsolicited Data-Out follows.
+// Everything after the unsolicited burst is solicited with R2Ts.
+void IscsiTargetSession::startDataOutCollection(PendingWrite&& pw, const IscsiPdu& cmd) {
+    const ByteArray& immediate = cmd.dataSegment();
+    const uint32_t imm = std::min(static_cast<uint32_t>(immediate.size()), pw.expectedLength);
+    pw.data.assign(pw.expectedLength, 0);
+    std::copy(immediate.begin(), immediate.begin() + imm, pw.data.begin());
+    pw.received = imm;
+    pw.unsolicitedLimit = m_initialR2T
+        ? imm
+        : std::max(imm, std::min(m_firstBurstLength, pw.expectedLength));
+    pw.unsolicitedDone = m_initialR2T || (cmd.flags() & 0x80) != 0 ||
+                         pw.received >= pw.unsolicitedLimit;
+    const uint32_t itt = pw.initiatorTaskTag;
+    PendingWrite& p = (m_pendingWrites[itt] = std::move(pw));
+    if (p.received >= p.expectedLength) {
+        finishPendingWrite(itt);
+        return;
     }
-
-    m_pendingWrites[itt] = pending;
-
-    if (m_initialR2T) {
-        PendingWrite& pw = m_pendingWrites[itt];
-        uint32_t alreadyReceived = static_cast<uint32_t>(pw.data.size());
-        pw.nextR2TOffset = alreadyReceived;
-
-        int r2tsToSend = std::min(m_maxOutstandingR2T,
-            static_cast<int>((totalBytes - alreadyReceived + m_maxBurstLength - 1) / m_maxBurstLength));
-        for (int i = 0; i < r2tsToSend; ++i) {
-            uint32_t remaining = totalBytes - pw.nextR2TOffset;
-            if (remaining == 0) break;
-            uint32_t desiredLength = std::min(m_maxBurstLength, remaining);
-            sendR2T(itt, itt, pw.r2tSN++, pw.nextR2TOffset, desiredLength);
-            pw.nextR2TOffset += desiredLength;
-            pw.outstandingR2Ts++;
-        }
+    if (p.unsolicitedDone) {
+        p.nextR2TOffset = p.received;
+        issueR2Ts(p);
     }
+}
+
+void IscsiTargetSession::issueR2Ts(PendingWrite& pw) {
+    while (pw.outstandingR2Ts < m_maxOutstandingR2T && pw.nextR2TOffset < pw.expectedLength) {
+        const uint32_t len = std::min(m_maxBurstLength, pw.expectedLength - pw.nextR2TOffset);
+        sendR2T(pw.initiatorTaskTag, pw.initiatorTaskTag, pw.r2tSN++, pw.nextR2TOffset, len);
+        pw.nextR2TOffset += len;
+        pw.outstandingR2Ts++;
+    }
+}
+
+void IscsiTargetSession::finishPendingWrite(uint32_t itt) {
+    auto it = m_pendingWrites.find(itt);
+    if (it == m_pendingWrites.end()) return;
+    PendingWrite p = std::move(it->second);
+    m_pendingWrites.erase(it);
+    if (p.deferredCommand) {
+        IscsiPdu cmd = *p.deferredCommand;
+        cmd.setDataSegment(p.data);
+        dispatchScsiCommand(cmd);
+        return;
+    }
+    uint64_t lba = 0;
+    uint32_t transferLength = 0;
+    parseLbaAndLength(p.cdb, lba, transferLength);
+    asyncWriteBlocks(itt, p.lun, lba, p.data, p.expectedLength);
 }
 
 void IscsiTargetSession::processScsiInquiry(const IscsiPdu& pdu, uint64_t lun) {
@@ -2596,53 +2772,36 @@ void IscsiTargetSession::handleDataOut(const IscsiPdu& pdu) {
     }
 
     PendingWrite& pending = it->second;
-    ByteArray dataOut = pdu.dataSegment();
-    pending.data.insert(pending.data.end(), dataOut.begin(), dataOut.end());
+    const ByteArray& dataOut = pdu.dataSegment();
+    const uint32_t offset = pdu.bufferOffset();
+    const bool isFinal = (pdu.flags() & 0x80) != 0;
+    const bool unsolicited = pdu.targetTransferTag() == 0xFFFFFFFF;
 
-    bool isFinal = (pdu.flags() & 0x80) != 0;
+    // Place the data at its buffer offset (Data-Out PDUs of different
+    // bursts may arrive in any order relative to each other).
+    if (offset < pending.expectedLength && !dataOut.empty()) {
+        const uint32_t n = std::min(static_cast<uint32_t>(dataOut.size()),
+                                    pending.expectedLength - offset);
+        std::copy(dataOut.begin(), dataOut.begin() + n, pending.data.begin() + offset);
+        pending.received += n;
+    }
 
-    if (static_cast<uint32_t>(pending.data.size()) >= pending.expectedLength) {
-        // All data received — execute write asynchronously
-        uint64_t lba = 0;
-        uint32_t transferLength = 0;
-        parseLbaAndLength(pending.cdb, lba, transferLength);
+    if (pending.received >= pending.expectedLength) {
+        finishPendingWrite(itt);
+        return;
+    }
 
-        // Truncate to expected length (matching Qt .left(pending.expectedLength))
-        ByteArray writeData(pending.data.begin(), pending.data.begin() + pending.expectedLength);
-        asyncWriteBlocks(itt, pending.lun, lba, writeData, pending.expectedLength);
-        m_pendingWrites.erase(itt);
-    } else if (isFinal) {
-        // F bit = end of a data burst.
-        if (pending.outstandingR2Ts > 0) {
-            // End of an R2T-solicited burst — sliding window: replace one R2T.
-            pending.outstandingR2Ts--;
-
-            // Issue one replacement R2T to keep pipeline full
-            if (pending.nextR2TOffset < pending.expectedLength &&
-                pending.outstandingR2Ts < m_maxOutstandingR2T) {
-                uint32_t remaining = pending.expectedLength - pending.nextR2TOffset;
-                uint32_t desiredLength = std::min(m_maxBurstLength, remaining);
-                sendR2T(itt, itt, pending.r2tSN++, pending.nextR2TOffset, desiredLength);
-                pending.nextR2TOffset += desiredLength;
-                pending.outstandingR2Ts++;
-            }
-        } else {
-            // End of unsolicited first burst (InitialR2T=No).
-            // Set R2T offset to actual data received, then fill R2T pipeline.
-            pending.nextR2TOffset = static_cast<uint32_t>(pending.data.size());
-
-            int r2tsToSend = std::min(m_maxOutstandingR2T,
-                static_cast<int>((pending.expectedLength - pending.nextR2TOffset
-                                  + m_maxBurstLength - 1) / m_maxBurstLength));
-            for (int i = 0; i < r2tsToSend; ++i) {
-                uint32_t remaining = pending.expectedLength - pending.nextR2TOffset;
-                if (remaining == 0) break;
-                uint32_t desiredLength = std::min(m_maxBurstLength, remaining);
-                sendR2T(itt, itt, pending.r2tSN++, pending.nextR2TOffset, desiredLength);
-                pending.nextR2TOffset += desiredLength;
-                pending.outstandingR2Ts++;
-            }
+    if (unsolicited) {
+        // End of the unsolicited burst: solicit the rest.
+        if (!pending.unsolicitedDone && (isFinal || pending.received >= pending.unsolicitedLimit)) {
+            pending.unsolicitedDone = true;
+            pending.nextR2TOffset = pending.received;
+            issueR2Ts(pending);
         }
+    } else if (isFinal) {
+        // End of an R2T-solicited burst: keep the R2T window full.
+        if (pending.outstandingR2Ts > 0) pending.outstandingR2Ts--;
+        issueR2Ts(pending);
     }
 }
 
@@ -2818,6 +2977,26 @@ void IscsiTargetSession::sendScsiResponse(uint32_t initiatorTaskTag, uint8_t sta
     responsePdu.setScsiStatus(status);
     responsePdu.setResponse(response);
 
+    // Residual: what the initiator expected minus what moved.  Reads that
+    // end here moved no data; a write moved what it took.
+    {
+        CommandTransfer ct;
+        bool known = false;
+        {
+            std::lock_guard<std::mutex> lock(m_commandTransfersMutex);
+            auto it = m_commandTransfers.find(initiatorTaskTag);
+            if (it != m_commandTransfers.end()) {
+                ct = it->second;
+                known = true;
+                m_commandTransfers.erase(it);
+            }
+        }
+        if (known && ct.edtl > ct.transferred) {
+            responsePdu.setFlags(0x80 | 0x02);              // F | U (underflow)
+            responsePdu.setFieldAt(24, ct.edtl - ct.transferred);
+        }
+    }
+
     ByteArray responseData;
     if (!senseData.empty()) {
         uint16_t senseLen = static_cast<uint16_t>(senseData.size());
@@ -2845,7 +3024,39 @@ void IscsiTargetSession::sendDataIn(uint32_t initiatorTaskTag, const ByteArray& 
         return;
     }
 
-    const uint32_t totalData = static_cast<uint32_t>(data.size());
+    // Never send more than the initiator expects; report the difference.
+    uint32_t residual = 0;
+    uint8_t residualFlag = 0;
+    uint32_t totalData = static_cast<uint32_t>(data.size());
+    if (statusFlag) {
+        CommandTransfer ct;
+        bool known = false;
+        {
+            std::lock_guard<std::mutex> lock(m_commandTransfersMutex);
+            auto it = m_commandTransfers.find(initiatorTaskTag);
+            if (it != m_commandTransfers.end()) {
+                ct = it->second;
+                known = true;
+            }
+        }
+        if (known) {
+            if (totalData > ct.edtl) {
+                residual = totalData - ct.edtl;
+                residualFlag = 0x04;                        // O (overflow)
+                totalData = ct.edtl;
+            } else if (totalData < ct.edtl) {
+                residual = ct.edtl - totalData;
+                residualFlag = 0x02;                        // U (underflow)
+            }
+        }
+        if (totalData == 0) {
+            // No Data-In to carry the status: send it in a SCSI Response.
+            sendScsiResponse(initiatorTaskTag, status, 0, ByteArray());
+            return;
+        }
+        std::lock_guard<std::mutex> lock(m_commandTransfersMutex);
+        m_commandTransfers.erase(initiatorTaskTag);
+    }
     const bool hdrDigest = m_activeHeaderDigest;
     const bool dataDigest = m_activeDataDigest;
     const uint32_t hdrDigestLen = hdrDigest ? 4 : 0;
@@ -2895,7 +3106,7 @@ void IscsiTargetSession::sendDataIn(uint32_t initiatorTaskTag, const ByteArray& 
         if (isFinal) {
             flags |= 0x80; // F bit
             if (statusFlag) {
-                flags |= 0x01; // S bit
+                flags |= 0x01 | residualFlag; // S bit, O/U
             }
         }
         bhs.flags = flags;
@@ -2911,6 +3122,9 @@ void IscsiTargetSession::sendDataIn(uint32_t initiatorTaskTag, const ByteArray& 
         writeBE32(bhs.opcodeSpecific + 12, m_maxCmdSN);
         writeBE32(bhs.opcodeSpecific + 16, dataSN++);
         writeBE32(bhs.opcodeSpecific + 20, offset);
+        if (isFinal && statusFlag && residualFlag) {
+            writeBE32(bhs.opcodeSpecific + 24, residual);   // Residual Count
+        }
 
         if (isFinal && statusFlag) {
             reinterpret_cast<uint8_t*>(&bhs.reserved_or_specific)[1] = status;

@@ -197,6 +197,14 @@ private:
     // Login state
     LoginStage m_currentLoginStage;
     bool m_authCompleted;
+    // CHAP exchange (RFC 7143 §12.1.3): AuthMethod agreed → CHAP_A agreed and
+    // challenge sent → response verified.
+    enum class ChapPhase { None, WaitAlgorithm, WaitResponse };
+    ChapPhase m_chapPhase = ChapPhase::None;
+    uint8_t m_chapIdentifier = 0;
+    ByteArray m_chapChallenge;
+    // Keys for the next security-stage Login Response.
+    std::vector<std::string> m_securityKeys;
     SessionType m_sessionType;
 
     // NOP keep-alive
@@ -205,6 +213,13 @@ private:
 
     // Digest state
     bool m_activeHeaderDigest;
+    bool m_pendingHeaderDigest = false;   // negotiated, applied at Full Feature Phase
+    bool m_pendingDataDigest = false;
+    // Per-command expected data transfer length and direction, for residual
+    // counts (RFC 7143 §11.4.5).  `transferred` is what a write actually took.
+    struct CommandTransfer { uint32_t edtl = 0; bool read = false; bool write = false; uint32_t transferred = 0; };
+    std::map<uint32_t, CommandTransfer> m_commandTransfers;
+    std::mutex m_commandTransfersMutex;
     bool m_activeDataDigest;
 
     // Stats
@@ -238,6 +253,12 @@ private:
         uint32_t r2tSN;
         int outstandingR2Ts;
         uint32_t nextR2TOffset;
+        uint32_t received = 0;          // bytes placed in data so far
+        uint32_t unsolicitedLimit = 0;  // end of the unsolicited burst
+        bool unsolicitedDone = false;   // R2Ts may be issued
+        // Non-block command whose Data-Out buffer is being collected; it is
+        // dispatched with the complete buffer as its data segment.
+        std::shared_ptr<IscsiPdu> deferredCommand;
     };
     std::map<uint32_t, PendingWrite> m_pendingWrites;
 
@@ -257,7 +278,8 @@ private:
 
     // Login processing
     void handleLoginRequest(const IscsiPdu& pdu);
-    void processSecurityNegotiation(const IscsiPdu& pdu, const std::map<std::string, std::string>& params);
+    // Returns false when authentication failed (the login must be rejected).
+    bool processSecurityNegotiation(const IscsiPdu& pdu, const std::map<std::string, std::string>& params);
     void processOperationalNegotiation(const IscsiPdu& pdu, const std::map<std::string, std::string>& params);
     IscsiPdu createLoginResponse(const IscsiPdu& request, uint8_t statusClass, uint8_t statusDetail,
                                 uint8_t currentStage, uint8_t nextStage, bool transit);
@@ -266,7 +288,11 @@ private:
 
     // PDU handlers
     void handleScsiCommand(const IscsiPdu& pdu);
+    void dispatchScsiCommand(const IscsiPdu& pdu);
     void handleDataOut(const IscsiPdu& pdu);
+    void startDataOutCollection(PendingWrite&& pw, const IscsiPdu& cmd);
+    void issueR2Ts(PendingWrite& pw);
+    void finishPendingWrite(uint32_t itt);
     void handleNopOut(const IscsiPdu& pdu);
     void handleLogoutRequest(const IscsiPdu& pdu);
     void handleTaskManagement(const IscsiPdu& pdu);
