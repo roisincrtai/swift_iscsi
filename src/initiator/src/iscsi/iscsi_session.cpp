@@ -372,7 +372,7 @@ SessionState IscsiSession::state() const {
     return static_cast<SessionState>(m_state.load(std::memory_order_acquire));
 }
 
-void IscsiSession::executeScsiCommand(const ByteArray& cdb,
+uint32_t IscsiSession::executeScsiCommand(const ByteArray& cdb,
                                       const uint8_t* writeSource,
                                       uint32_t writeSourceSize,
                                       uint32_t expectedDataLen, bool read, bool write,
@@ -387,7 +387,7 @@ void IscsiSession::executeScsiCommand(const ByteArray& cdb,
             result.errorMessage = "Session not logged in";
             callback(result);
         }
-        return;
+        return 0;
     }
 
     if (cdb.empty()) {
@@ -398,7 +398,7 @@ void IscsiSession::executeScsiCommand(const ByteArray& cdb,
             result.errorMessage = "Empty CDB";
             callback(result);
         }
-        return;
+        return 0;
     }
 
     /*
@@ -472,6 +472,7 @@ void IscsiSession::executeScsiCommand(const ByteArray& cdb,
     task.hasDeadline = true;
     task.deadline = std::chrono::steady_clock::now()
         + std::chrono::milliseconds(effectiveTimeoutMs);
+    task.timeoutMs = static_cast<uint32_t>(effectiveTimeoutMs);
     task.lunEncoded = encodeLunSAM2(lun);
     task.callback = std::move(callback);
     task.readTarget = readTarget;
@@ -517,7 +518,7 @@ void IscsiSession::executeScsiCommand(const ByteArray& cdb,
         if (task.callback) {
             task.callback(result);
         }
-        return;
+        return 0;
     }
 
     // Trace WRITE command dispatch
@@ -542,7 +543,7 @@ void IscsiSession::executeScsiCommand(const ByteArray& cdb,
         result.response = 1;
         result.errorMessage = "No transport callback available";
         completePendingTask(taskTag, result);
-        return;
+        return 0;
     }
 
     if (!commandScheduled) {
@@ -559,7 +560,7 @@ void IscsiSession::executeScsiCommand(const ByteArray& cdb,
                 taskTag, queuedCmdSN, queuedMaxCmdSN);
             IscsiLogger::instance()->warn("SCSI", buf);
         }
-        return;
+        return commandQueuedForWindow ? taskTag : 0;
     }
 
     // scheduleTaskCommandLocked() queued the stamped command; send it (and
@@ -606,41 +607,172 @@ void IscsiSession::executeScsiCommand(const ByteArray& cdb,
                             deferredBurst.expStatSN, deferredBurst.lun);
         }
     }
+    return taskTag;
 }
 
 void IscsiSession::abortTask(uint32_t taskTag, uint64_t lun) {
-    if (state() != SessionState::LoggedIn) {
-        return;
-    }
-
-    IscsiPdu taskMgmt = IscsiPdu::createTaskManagementRequest();
-    taskMgmt.setTaskManagementFunction(static_cast<uint8_t>(TaskManagementFunction::AbortTask));
-    taskMgmt.setLun(encodeLunSAM2(lun));
-    taskMgmt.setReferencedTaskTag(taskTag);
-    {
-        std::lock_guard<std::mutex> lock(m_taskMutex);
-        assignCmdSNForOutboundPduLocked(taskMgmt);
-        taskMgmt.setExpStatSN(m_expStatSN);
-        queueOrderedTxLocked(taskMgmt);
-    }
-    drainOrderedTx();
+    requestTaskManagement(TaskManagementFunction::AbortTask, lun, taskTag, nullptr);
 }
 
 void IscsiSession::resetLun(uint64_t lun) {
+    requestTaskManagement(TaskManagementFunction::LogicalUnitReset, lun, 0, nullptr);
+}
+
+bool IscsiSession::unqueuePendingSendLocked(uint32_t taskTag) {
+    auto it = std::find(m_pendingSendTaskTags.begin(), m_pendingSendTaskTags.end(), taskTag);
+    if (it == m_pendingSendTaskTags.end()) {
+        return false;
+    }
+    m_pendingSendTaskTags.erase(it);
+    return true;
+}
+
+// Task Management Function Request (RFC 7143 §11.5): immediate, F bit set,
+// function in byte 1, RTT and RefCmdSN only for ABORT TASK.
+IscsiPdu IscsiSession::buildTaskMgmtPduLocked(uint8_t function, uint64_t lunEncoded,
+                                              uint32_t refTaskTag, uint32_t refCmdSN,
+                                              uint32_t* ittOut) {
+    IscsiPdu pdu = IscsiPdu::createTaskManagementRequest();
+    pdu.setFlags(static_cast<uint8_t>(0x80 | (function & 0x7F)));
+    pdu.setLun(lunEncoded);
+    const uint32_t itt = nextTaskTag();
+    pdu.setTaskTag(itt);
+    const bool abortTask = (function == TaskManagementFunction::AbortTask);
+    pdu.setReferencedTaskTag(abortTask ? refTaskTag : 0xFFFFFFFFU);
+    assignCmdSNForOutboundPduLocked(pdu);       // immediate: carries CmdSN, does not advance it
+    pdu.setExpStatSN(m_expStatSN);
+    pdu.setFieldAt(12, abortTask ? refCmdSN : 0);   // RefCmdSN
+    pdu.setFieldAt(16, 0);                          // ExpDataSN (recovery only)
+    if (ittOut) {
+        *ittOut = itt;
+    }
+    return pdu;
+}
+
+void IscsiSession::requestTaskManagement(uint8_t function, uint64_t lun, uint32_t refTaskTag,
+                                         TaskMgmtCallback callback, int timeoutMs) {
+    // Tasks this request terminates without involving the target (never
+    // sent: still waiting for the CmdSN window).
+    struct LocalCompletion {
+        std::function<void(ScsiTaskResult)> callback;
+        ScsiTaskResult result;
+    };
+    std::vector<LocalCompletion> local;
+
     if (state() != SessionState::LoggedIn) {
+        if (callback) {
+            callback(kTaskMgmtNoResponse);
+        }
         return;
     }
 
-    IscsiPdu taskMgmt = IscsiPdu::createTaskManagementRequest();
-    taskMgmt.setTaskManagementFunction(static_cast<uint8_t>(TaskManagementFunction::LogicalUnitReset));
-    taskMgmt.setLun(encodeLunSAM2(lun));
+    const uint64_t lunEncoded = encodeLunSAM2(lun);
+    const bool abortTask = (function == TaskManagementFunction::AbortTask);
+    const bool lunScoped = function == TaskManagementFunction::AbortTaskSet
+                        || function == TaskManagementFunction::ClearTaskSet
+                        || function == TaskManagementFunction::LogicalUnitReset;
+    const bool targetScoped = function == TaskManagementFunction::TargetWarmReset
+                           || function == TaskManagementFunction::TargetColdReset;
+    bool sendToTarget = true;
+    uint8_t localResponse = 0;
     {
         std::lock_guard<std::mutex> lock(m_taskMutex);
-        assignCmdSNForOutboundPduLocked(taskMgmt);
-        taskMgmt.setExpStatSN(m_expStatSN);
-        queueOrderedTxLocked(taskMgmt);
+        PendingTaskMgmt tmf;
+        tmf.function = function;
+        tmf.refTaskTag = refTaskTag;
+        tmf.deadline = std::chrono::steady_clock::now()
+                     + std::chrono::milliseconds(timeoutMs > 0 ? timeoutMs : 10000);
+        uint32_t refCmdSN = 0;
+
+        auto terminateLocally = [&](uint32_t tag) {
+            PendingTask* task = lookupPendingTaskLocked(tag);
+            if (!task) {
+                return;
+            }
+            LocalCompletion lc;
+            lc.callback = std::move(task->callback);
+            lc.result = taskAbortedResult();
+            local.push_back(std::move(lc));
+            unqueuePendingSendLocked(tag);
+            removePendingTaskLocked(tag);
+        };
+
+        if (abortTask) {
+            PendingTask* task = lookupPendingTaskLocked(refTaskTag);
+            if (!task) {
+                sendToTarget = false;           // already completed
+                localResponse = 1;              // TASK DOES NOT EXIST
+            } else if (!task->sent) {
+                terminateLocally(refTaskTag);   // the target never saw it
+                sendToTarget = false;
+                localResponse = 0;
+            } else {
+                refCmdSN = task->cmdSN;
+                tmf.affectedTags.push_back(refTaskTag);
+            }
+        } else if (lunScoped || targetScoped) {
+            std::vector<uint32_t> unsent;
+            for (uint32_t slotIndex = 0; slotIndex < kPendingTaskSlotCount; ++slotIndex) {
+                PendingTaskSlot& slot = m_pendingTaskSlots[slotIndex];
+                if (!slot.active) {
+                    continue;
+                }
+                if (lunScoped && slot.task.lunEncoded != lunEncoded) {
+                    continue;
+                }
+                const uint32_t tag = kPendingTaskTagMarker
+                    | (static_cast<uint32_t>(slot.generation) << 16) | slotIndex;
+                if (slot.task.sent) {
+                    tmf.affectedTags.push_back(tag);
+                } else {
+                    unsent.push_back(tag);
+                }
+            }
+            for (uint32_t tag : unsent) {
+                terminateLocally(tag);
+            }
+        }
+
+        if (sendToTarget) {
+            uint32_t itt = 0;
+            IscsiPdu pdu = buildTaskMgmtPduLocked(function, lunEncoded, refTaskTag, refCmdSN, &itt);
+            tmf.callback = callback;
+            callback = nullptr;
+            m_pendingTaskMgmt[itt] = std::move(tmf);
+            queueOrderedTxLocked(pdu);
+        }
     }
-    drainOrderedTx();
+
+    if (sendToTarget) {
+        drainOrderedTx();
+    }
+    decrementPendingTaskCount(m_pendingTaskCount, static_cast<int>(local.size()));
+    if (callback) {
+        callback(localResponse);
+    }
+    for (auto& lc : local) {
+        if (lc.callback) {
+            lc.callback(lc.result);
+        }
+    }
+}
+
+ScsiTaskResult IscsiSession::taskAbortedResult() {
+    ScsiTaskResult r;
+    r.success = false;
+    r.status = 0x40;            // TASK ABORTED
+    r.response = 0;
+    r.errorMessage = "task aborted by task management";
+    return r;
+}
+
+ScsiTaskResult IscsiSession::taskTimedOutResult() {
+    ScsiTaskResult r;
+    r.success = false;
+    r.status = 0xFF;
+    r.response = 1;
+    r.errorMessage = "SCSI command timed out";
+    return r;
 }
 
 void IscsiSession::abortPendingCommands(const std::string& reason) {
@@ -826,9 +958,21 @@ void IscsiSession::processCommandTimeouts() {
         ScsiTaskResult result;
     };
 
+    // Grace period for the target to answer the ABORT TASK sent for a
+    // timed-out command: 1.5 s, or 1/8 of the command's timeout if that is
+    // shorter.  The session's deadline runs ahead of the kernel's (by
+    // min(2 s, 25 %)), so the task still completes before the kernel
+    // gives up on it.
+    auto abortGrace = [](uint32_t timeoutMs) {
+        return std::chrono::milliseconds(std::min<uint32_t>(1500, std::max<uint32_t>(100, timeoutMs / 8)));
+    };
+
     std::vector<TimedOutEntry> timedOutEntries;
+    std::vector<TaskMgmtCallback> expiredTaskMgmt;
     uint32_t timedOutCount = 0;
+    bool sendAborts = false;
     const auto now = std::chrono::steady_clock::now();
+    const bool loggedIn = (state() == SessionState::LoggedIn);
 
     {
         std::lock_guard<std::mutex> lock(m_taskMutex);
@@ -843,18 +987,35 @@ void IscsiSession::processCommandTimeouts() {
                 | (static_cast<uint32_t>(slot.generation) << 16)
                 | slotIndex;
 
-            m_pendingSendTaskTags.erase(
-                std::remove(m_pendingSendTaskTags.begin(),
-                            m_pendingSendTaskTags.end(),
-                            taskTag),
-                m_pendingSendTaskTags.end());
+            // A command the target has seen is aborted there before it is
+            // failed upward, so it cannot run after the caller retries it.
+            if (slot.task.sent && !slot.task.abortingAfterTimeout && loggedIn) {
+                slot.task.abortingAfterTimeout = true;
+                slot.task.deadline = now + abortGrace(slot.task.timeoutMs);
+                uint32_t itt = 0;
+                IscsiPdu pdu = buildTaskMgmtPduLocked(TaskManagementFunction::AbortTask,
+                                                      slot.task.lunEncoded, taskTag,
+                                                      slot.task.cmdSN, &itt);
+                PendingTaskMgmt tmf;
+                tmf.function = TaskManagementFunction::AbortTask;
+                tmf.refTaskTag = taskTag;
+                tmf.affectedTags.push_back(taskTag);
+                tmf.deadline = slot.task.deadline;
+                m_pendingTaskMgmt[itt] = std::move(tmf);
+                queueOrderedTxLocked(pdu);
+                sendAborts = true;
+
+                char buf[128];
+                std::snprintf(buf, sizeof(buf), "Timed out task tag=0x%08x; sending ABORT TASK", taskTag);
+                IscsiLogger::instance()->warn("SCSI", buf);
+                continue;
+            }
+
+            unqueuePendingSendLocked(taskTag);
 
             TimedOutEntry entry;
             entry.callback = std::move(slot.task.callback);
-            entry.result.success = false;
-            entry.result.status = 0xFF;
-            entry.result.response = 1;
-            entry.result.errorMessage = "SCSI command timed out";
+            entry.result = taskTimedOutResult();
             timedOutEntries.push_back(std::move(entry));
 
             slot.task = PendingTask{};
@@ -865,6 +1026,24 @@ void IscsiSession::processCommandTimeouts() {
             std::snprintf(buf, sizeof(buf), "Timed out pending task tag=0x%08x", taskTag);
             IscsiLogger::instance()->warn("SCSI", buf);
         }
+
+        for (auto it = m_pendingTaskMgmt.begin(); it != m_pendingTaskMgmt.end();) {
+            if (it->second.deadline <= now) {
+                if (it->second.callback) {
+                    expiredTaskMgmt.push_back(std::move(it->second.callback));
+                }
+                it = m_pendingTaskMgmt.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    if (sendAborts) {
+        drainOrderedTx();
+    }
+    for (auto& cb : expiredTaskMgmt) {
+        cb(kTaskMgmtNoResponse);
     }
 
     if (timedOutCount > 0) {
@@ -1429,6 +1608,10 @@ bool IscsiSession::scheduleTaskCommandLocked(uint32_t taskTag,
                                              DeferredDataOutBurst* deferredBurst) {
     if (!buildTaskCommandLocked(taskTag, commandPdu, deferredBurst)) {
         return false;
+    }
+    if (PendingTask* task = lookupPendingTaskLocked(taskTag)) {
+        task->sent = true;
+        task->cmdSN = commandPdu.cmdSN();
     }
     queueOrderedTxLocked(commandPdu);
     return true;
@@ -2735,14 +2918,71 @@ void IscsiSession::handleAsyncMessage(const IscsiPdu& pdu) {
 }
 
 void IscsiSession::handleTaskMgmtResponse(const IscsiPdu& pdu) {
+    const uint8_t response = pdu.getResponse();
+    const uint32_t itt = pdu.getTaskTag();
     std::vector<IscsiPdu> queuedCommandPdus;
     std::vector<DeferredDataOutBurst> deferredBursts;
+    struct Terminated {
+        std::function<void(ScsiTaskResult)> callback;
+        ScsiTaskResult result;
+    };
+    std::vector<Terminated> terminated;
+    TaskMgmtCallback callback;
+    bool known = false;
+    uint8_t function = 0;
     {
         std::lock_guard<std::mutex> lock(m_taskMutex);
         updateWindowFromPduLocked(pdu);
+
+        auto it = m_pendingTaskMgmt.find(itt);
+        if (it != m_pendingTaskMgmt.end()) {
+            known = true;
+            PendingTaskMgmt tmf = std::move(it->second);
+            m_pendingTaskMgmt.erase(it);
+            function = tmf.function;
+            callback = std::move(tmf.callback);
+            // FUNCTION COMPLETE: the target terminated the affected tasks
+            // and sends no response for them (RFC 7143 §11.5.1).  For ABORT
+            // TASK, TASK DOES NOT EXIST means the target no longer has it
+            // either; a response that already arrived removed it here.
+            const bool terminatedAtTarget = response == 0x00
+                || (function == TaskManagementFunction::AbortTask && response == 0x01);
+            if (terminatedAtTarget) {
+                for (uint32_t tag : tmf.affectedTags) {
+                    PendingTask* task = lookupPendingTaskLocked(tag);
+                    if (!task) {
+                        continue;
+                    }
+                    Terminated t;
+                    t.callback = std::move(task->callback);
+                    t.result = task->abortingAfterTimeout ? taskTimedOutResult() : taskAbortedResult();
+                    terminated.push_back(std::move(t));
+                    removePendingTaskLocked(tag);
+                }
+            }
+        }
         flushQueuedTaskCommandsLocked(queuedCommandPdus, deferredBursts);
     }
     sendQueuedTaskCommands(queuedCommandPdus, deferredBursts);
+
+    {
+        char buf[160];
+        std::snprintf(buf, sizeof(buf),
+            "Task management response itt=0x%08x function=%u response=%u%s terminated=%zu",
+            itt, function, response, known ? "" : " (unknown request)", terminated.size());
+        IscsiLogger::instance()->info("Session", buf);
+    }
+
+    // The requester first (the driver is waiting on it), then the tasks.
+    if (callback) {
+        callback(response);
+    }
+    decrementPendingTaskCount(m_pendingTaskCount, static_cast<int>(terminated.size()));
+    for (auto& t : terminated) {
+        if (t.callback) {
+            t.callback(t.result);
+        }
+    }
 }
 
 void IscsiSession::handleLogoutResponse(const IscsiPdu& pdu) {
@@ -2790,12 +3030,22 @@ void IscsiSession::completePendingTask(uint32_t taskTag, const ScsiTaskResult& r
 
 void IscsiSession::abortAllPendingTasks(const std::string& reason) {
     std::vector<PendingTask> tasks;
+    std::vector<TaskMgmtCallback> taskMgmtCallbacks;
     {
         std::lock_guard<std::mutex> lock(m_taskMutex);
         moveAllPendingTasksLocked(tasks);
         m_pendingSendTaskTags.clear();
         // Queued commands point into the tasks' write buffers.
         m_orderedTx.clear();
+        for (auto& kv : m_pendingTaskMgmt) {
+            if (kv.second.callback) {
+                taskMgmtCallbacks.push_back(std::move(kv.second.callback));
+            }
+        }
+        m_pendingTaskMgmt.clear();
+    }
+    for (auto& cb : taskMgmtCallbacks) {
+        cb(kTaskMgmtNoResponse);
     }
     decrementPendingTaskCount(m_pendingTaskCount, static_cast<int>(tasks.size()));
 

@@ -144,7 +144,9 @@ public:
      * Data-In bytes land directly in (readTarget, readTargetSize)
      * via IscsiConnection's setDataInTargetCallback wiring.
      */
-    void executeScsiCommand(const ByteArray& cdb,
+    // Returns the command's initiator task tag (0 if it was not issued),
+    // which requestTaskManagement() accepts as the referenced task.
+    uint32_t executeScsiCommand(const ByteArray& cdb,
                             const uint8_t* writeSource,
                             uint32_t writeSourceSize,
                             uint32_t expectedDataLen, bool read, bool write,
@@ -154,6 +156,20 @@ public:
                             int commandTimeoutMs = 0);
     void abortTask(uint32_t taskTag, uint64_t lun);
     void resetLun(uint64_t lun);
+
+    // SCSI task management (RFC 7143 §11.5).  `function` is an iSCSI
+    // Task Management Function code (TaskManagementFunction); `refTaskTag`
+    // is the task tag for ABORT TASK and ignored otherwise.  The callback
+    // receives the Task Management Function Response code (0 = function
+    // complete, 1 = task does not exist, 2 = LUN does not exist, 5 =
+    // function not supported, 255 = function rejected, ...) or
+    // kTaskMgmtNoResponse.  When the function succeeds, the tasks it
+    // terminated at the target are completed with TASK ABORTED status
+    // after the callback has run.
+    using TaskMgmtCallback = std::function<void(uint8_t response)>;
+    static constexpr uint8_t kTaskMgmtNoResponse = 0xFE;   // timed out or session lost
+    void requestTaskManagement(uint8_t function, uint64_t lun, uint32_t refTaskTag,
+                               TaskMgmtCallback callback, int timeoutMs = 10000);
     void abortPendingCommands(const std::string& reason);
 
     void sendTextRequest(const std::map<std::string, std::string>& params,
@@ -242,6 +258,22 @@ private:
         uint8_t* readTarget = nullptr;
         uint32_t readTargetSize = 0;
         uint32_t readBytesReceived = 0;
+        // Set when the command PDU is stamped and queued for sending.
+        bool sent = false;
+        uint32_t cmdSN = 0;
+        // The local deadline passed and an ABORT TASK is outstanding; the
+        // task completes (as timed out) when the target answers or after
+        // a short grace period.
+        bool abortingAfterTimeout = false;
+        uint32_t timeoutMs = 0;
+    };
+
+    struct PendingTaskMgmt {
+        uint8_t function = 0;
+        uint32_t refTaskTag = 0;
+        std::vector<uint32_t> affectedTags;     // terminated if the function succeeds
+        TaskMgmtCallback callback;
+        std::chrono::steady_clock::time_point deadline;
     };
 
     struct PendingTaskSlot {
@@ -314,6 +346,7 @@ private:
     // on the wire therefore always equals the CmdSN order, whichever thread
     // (bridge, I/O, NOP timer) produced the PDU.
     std::deque<IscsiPdu> m_orderedTx;      // guarded by m_taskMutex
+    std::map<uint32_t, PendingTaskMgmt> m_pendingTaskMgmt;   // by TMF ITT; guarded by m_taskMutex
     std::mutex m_orderedTxSendMutex;       // one sender at a time
     std::atomic<int> m_pendingTaskCount;
 
@@ -364,6 +397,11 @@ private:
                                 IscsiPdu& commandPdu,
                                 DeferredDataOutBurst* deferredBurst);
     void queueOrderedTxLocked(const IscsiPdu& pdu);
+    IscsiPdu buildTaskMgmtPduLocked(uint8_t function, uint64_t lunEncoded, uint32_t refTaskTag,
+                                    uint32_t refCmdSN, uint32_t* ittOut);
+    bool unqueuePendingSendLocked(uint32_t taskTag);
+    static ScsiTaskResult taskAbortedResult();
+    static ScsiTaskResult taskTimedOutResult();
     void drainOrderedTx();
     void flushQueuedTaskCommandsLocked(std::vector<IscsiPdu>& queuedCommandPdus,
                                        std::vector<DeferredDataOutBurst>& deferredBursts);

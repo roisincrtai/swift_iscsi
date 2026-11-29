@@ -181,9 +181,11 @@ public:
         std::shared_ptr<std::vector<uint8_t>> buf;
         std::future<void> fut;
         uint32_t edtl = 0;
+        uint32_t tag = 0;                       // initiator task tag
+        std::shared_ptr<std::atomic<int>> completions;
     };
     Pending start(const std::vector<uint8_t>& cdb, Dir dir, uint32_t edtl,
-                  const uint8_t* out = nullptr, uint32_t outLen = 0) {
+                  const uint8_t* out = nullptr, uint32_t outLen = 0, int timeoutMs = 60000) {
         Pending p;
         p.res = std::make_shared<Result>();
         p.buf = std::make_shared<std::vector<uint8_t>>(edtl, 0);
@@ -191,12 +193,17 @@ public:
         auto done = std::make_shared<std::promise<void>>();
         p.fut = done->get_future();
         auto res = p.res;
-        m_session->executeScsiCommand(
+        p.completions = std::make_shared<std::atomic<int>>(0);
+        auto completions = p.completions;
+        p.tag = m_session->executeScsiCommand(
             ByteArray(cdb.begin(), cdb.end()),
             dir == Dir::Out ? out : nullptr, dir == Dir::Out ? outLen : 0,
             edtl, dir == Dir::In, dir == Dir::Out, m_lun,
-            [res, done](ScsiTaskResult r) { res->r = std::move(r); res->completed = true; done->set_value(); },
-            dir == Dir::In ? p.buf->data() : nullptr, dir == Dir::In ? edtl : 0, 60000);
+            [res, done, completions](ScsiTaskResult r) {
+                if (completions->fetch_add(1) != 0) return;   // counted; a second completion is a bug
+                res->r = std::move(r); res->completed = true; done->set_value();
+            },
+            dir == Dir::In ? p.buf->data() : nullptr, dir == Dir::In ? edtl : 0, timeoutMs);
         return p;
     }
     Result wait(Pending& p) {
@@ -204,6 +211,18 @@ public:
         p.res->data = *p.buf;
         p.res->sense = parseSense(p.res->r.senseData);
         return *p.res;
+    }
+
+    // Sends a task management function and waits for its response code.
+    int taskMgmt(uint8_t function, uint32_t refTag = 0, int timeoutMs = 15000) {
+        auto done = std::make_shared<std::promise<int>>();
+        auto fut = done->get_future();
+        auto fired = std::make_shared<std::atomic<bool>>(false);
+        m_session->requestTaskManagement(function, m_lun, refTag, [done, fired](uint8_t resp) {
+            if (!fired->exchange(true)) done->set_value(resp);
+        }, timeoutMs);
+        if (fut.wait_for(std::chrono::milliseconds(timeoutMs + 5000)) != std::future_status::ready) return -1;
+        return fut.get();
     }
 
     IscsiSession* session() const { return m_session; }
@@ -834,6 +853,156 @@ Outcome tLunReset(Ctx& ctx) {
     return Outcome::Fail;
 }
 
+
+// ---------------------------------------------------------------- tests: task management
+
+// After a reset the next command may report UNIT ATTENTION; the one after must work.
+Outcome expectUsableAfterReset(Ctx& ctx, const char* what) {
+    for (int i = 0; i < 4; i++) {
+        Result r = ctx.lun->run({0x00, 0, 0, 0, 0, 0}, Dir::None, 0);
+        if (good(r)) {
+            Result rd = ctx.lun->run(rw10(0x28, (uint32_t)ctx.scratch, 8), Dir::In, 8 * ctx.blockSize);
+            REQUIRE(good(rd), std::string("READ after ") + what + ": " + describe(rd));
+            return Outcome::Pass;
+        }
+        REQUIRE(r.completed && r.r.status == 0x02 && r.sense.valid && r.sense.key == 0x06,
+                std::string("TEST UNIT READY after ") + what + ": " + describe(r));
+    }
+    ctx.why = std::string("UNIT ATTENTION after ") + what + " never cleared";
+    return Outcome::Fail;
+}
+
+// Every started command must complete exactly once, as GOOD or TASK ABORTED.
+Outcome collectAfterTaskMgmt(Ctx& ctx, std::vector<Lun::Pending>& ps, int& aborted) {
+    aborted = 0;
+    for (size_t i = 0; i < ps.size(); i++) {
+        Result r = ctx.lun->wait(ps[i]);
+        REQUIRE(r.completed, "command " + std::to_string(i) + " never completed");
+        REQUIRE(ps[i].completions->load() == 1, "command " + std::to_string(i) + " completed "
+                + std::to_string(ps[i].completions->load()) + " times");
+        if (r.r.status == 0x40) { aborted++; continue; }
+        REQUIRE(good(r), "command " + std::to_string(i) + ": " + describe(r));
+    }
+    return Outcome::Pass;
+}
+
+std::vector<Lun::Pending> startLoad(Ctx& ctx, unsigned n, bool write, std::vector<std::vector<uint8_t>>& bufs, int timeoutMs = 60000) {
+    const uint32_t bs = ctx.blockSize;
+    const uint32_t bytes = std::min<uint32_t>(ctx.maxXfer ? ctx.maxXfer : (4u << 20), 4u << 20);
+    const uint32_t nb = bytes / bs;
+    std::vector<Lun::Pending> ps;
+    bufs.assign(n, {});
+    for (unsigned i = 0; i < n; i++) {
+        uint64_t lba = ctx.scratch + 2048 + (uint64_t)(i % 12) * nb;
+        if (write) {
+            bufs[i].resize(bytes);
+            fillBlocks(bufs[i], lba, bs, 0xE000 + i);
+            ps.push_back(ctx.lun->start(rw16(0x8A, lba, nb), Dir::Out, bytes, bufs[i].data(), bytes, timeoutMs));
+        } else {
+            ps.push_back(ctx.lun->start(rw16(0x88, lba, nb), Dir::In, bytes, nullptr, 0, timeoutMs));
+        }
+    }
+    return ps;
+}
+
+Outcome tAbortTask(Ctx& ctx) {
+    std::vector<std::vector<uint8_t>> bufs;
+    auto ps = startLoad(ctx, 48, false, bufs);
+    // Abort the last few commands while the earlier ones keep the target busy.
+    int responses[4];
+    for (int k = 0; k < 4; k++) {
+        responses[k] = ctx.lun->taskMgmt(TaskManagementFunction::AbortTask, ps[ps.size() - 1 - k].tag);
+        REQUIRE(responses[k] == 0 || responses[k] == 1,
+                "ABORT TASK response " + std::to_string(responses[k]) + " (expected FUNCTION COMPLETE or TASK DOES NOT EXIST)");
+    }
+    int aborted = 0;
+    Outcome o = collectAfterTaskMgmt(ctx, ps, aborted);
+    if (o != Outcome::Pass) return o;
+    // FUNCTION COMPLETE does not mean the command was stopped: RFC 7143
+    // has the target answer it for a task that already finished, whose
+    // SCSI response then arrives first.  Either way each command must
+    // complete once, with its data or with TASK ABORTED.
+    for (int k = 0; k < 4; k++) {
+        const Result& r = *ps[ps.size() - 1 - k].res;
+        REQUIRE(r.r.status == 0x40 || (good(r) && r.r.readBytesReceived == ps[ps.size() - 1 - k].edtl),
+                "aborted command: " + describe(r));
+    }
+    ctx.why = std::to_string(aborted) + " of 4 stopped before completing";
+    return Outcome::Pass;
+}
+
+Outcome tAbortCompletedTask(Ctx& ctx) {
+    // A task that already completed: answered locally, nothing sent.
+    Lun::Pending p = ctx.lun->start({0x00, 0, 0, 0, 0, 0}, Dir::None, 0);
+    Result r = ctx.lun->wait(p);
+    REQUIRE(good(r), "TEST UNIT READY: " + describe(r));
+    int resp = ctx.lun->taskMgmt(TaskManagementFunction::AbortTask, p.tag);
+    REQUIRE(resp == 1, "ABORT TASK of a completed task: response " + std::to_string(resp) + ", expected TASK DOES NOT EXIST");
+    return Outcome::Pass;
+}
+
+Outcome tLunResetUnderLoad(Ctx& ctx) {
+    // Reads: some targets (istgt) keep requesting Data-Out for writes the
+    // reset aborted, which no initiator can satisfy safely.
+    std::vector<std::vector<uint8_t>> bufs;
+    auto ps = startLoad(ctx, 64, false, bufs);
+    int resp = ctx.lun->taskMgmt(TaskManagementFunction::LogicalUnitReset);
+    REQUIRE(resp == 0, "LOGICAL UNIT RESET response " + std::to_string(resp));
+    int aborted = 0;
+    Outcome o = collectAfterTaskMgmt(ctx, ps, aborted);
+    if (o != Outcome::Pass) return o;
+    o = expectUsableAfterReset(ctx, "LUN RESET");
+    if (o == Outcome::Pass) ctx.why = std::to_string(aborted) + " of 64 reads aborted";
+    return o;
+}
+
+Outcome tTaskSetFunction(Ctx& ctx, uint8_t function, const char* name) {
+    std::vector<std::vector<uint8_t>> bufs;
+    auto ps = startLoad(ctx, 32, false, bufs);
+    int resp = ctx.lun->taskMgmt(function);
+    REQUIRE(resp >= 0 && resp != IscsiSession::kTaskMgmtNoResponse, std::string(name) + ": no response");
+    int aborted = 0;
+    Outcome o = collectAfterTaskMgmt(ctx, ps, aborted);
+    if (o != Outcome::Pass) return o;
+    if (resp == 5 || resp == 255) return Outcome::Unsupported;   // FUNCTION NOT SUPPORTED / REJECTED
+    REQUIRE(resp == 0, std::string(name) + " response " + std::to_string(resp));
+    o = expectUsableAfterReset(ctx, name);
+    if (o == Outcome::Pass) ctx.why = std::to_string(aborted) + " of 32 reads aborted";
+    return o;
+}
+
+Outcome tTimeoutAborts(Ctx& ctx) {
+    // Commands that time out locally are aborted at the target first; each
+    // still completes exactly once (GOOD, or timed out) and nothing hangs.
+    // 512 x 4 MiB keeps the target busy for well over one 200 ms sweep.
+    std::vector<std::vector<uint8_t>> bufs;
+    auto ps = startLoad(ctx, 512, false, bufs, 1);
+    int timedOut = 0;
+    for (size_t i = 0; i < ps.size(); i++) {
+        Result r = ctx.lun->wait(ps[i]);
+        REQUIRE(r.completed, "command " + std::to_string(i) + " never completed");
+        REQUIRE(ps[i].completions->load() == 1, "command " + std::to_string(i) + " completed more than once");
+        if (good(r)) continue;
+        REQUIRE(r.r.response != 0 || r.r.status == 0x40, "unexpected result: " + describe(r));
+        timedOut++;
+    }
+    Outcome o = expectUsableAfterReset(ctx, "timed-out commands");
+    if (o == Outcome::Pass) ctx.why = std::to_string(timedOut) + " of 512 timed out";
+    return o;
+}
+
+Outcome tTargetWarmReset(Ctx& ctx) {
+    std::vector<std::vector<uint8_t>> bufs;
+    auto ps = startLoad(ctx, 16, false, bufs);
+    int resp = ctx.lun->taskMgmt(TaskManagementFunction::TargetWarmReset);
+    int aborted = 0;
+    Outcome o = collectAfterTaskMgmt(ctx, ps, aborted);
+    if (o != Outcome::Pass) return o;
+    if (resp == 5 || resp == 255) return Outcome::Unsupported;
+    REQUIRE(resp == 0, "TARGET WARM RESET response " + std::to_string(resp));
+    return expectUsableAfterReset(ctx, "TARGET WARM RESET");
+}
+
 // ---------------------------------------------------------------- runner
 
 struct Test {
@@ -939,6 +1108,13 @@ int main(int argc, char** argv) {
         {"iscsi.queue.mixed", true, tMixedConcurrent},
         {"iscsi.errors-keep-session", false, tErrorsDoNotBreakSession},
         {"spc.task-management.lun-reset", false, tLunReset},
+        {"tmf.abort-completed-task", false, tAbortCompletedTask},
+        {"tmf.abort-task", false, tAbortTask},
+        {"tmf.lun-reset-under-load", false, tLunResetUnderLoad},
+        {"tmf.abort-task-set", false, [](Ctx& c) { return tTaskSetFunction(c, TaskManagementFunction::AbortTaskSet, "ABORT TASK SET"); }},
+        {"tmf.clear-task-set", false, [](Ctx& c) { return tTaskSetFunction(c, TaskManagementFunction::ClearTaskSet, "CLEAR TASK SET"); }},
+        {"tmf.timeout-aborts", false, tTimeoutAborts},
+        {"tmf.target-warm-reset", false, tTargetWarmReset},
     };
 
     Report rep;
