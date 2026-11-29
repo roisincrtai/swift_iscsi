@@ -402,10 +402,30 @@ struct InitiatorRuntime {
         const std::string product = inquiry.productIdentification.substr(0, 16);
         const uint8_t deviceType = inquiry.peripheralDeviceType;
 
+        // Round-robin over the driver's target IDs: never the controller's
+        // own SCSI ID (the framework refuses it), never one still in use,
+        // and not the one just freed (its teardown may still be running).
         uint32_t targetId = 0;
         {
             std::lock_guard<std::mutex> guard(lock);
-            targetId = nextDextTargetId++;
+            bool found = false;
+            for (uint32_t step = 0; step < kCetusISCSIDextMaxTargets; step++) {
+                uint32_t candidate = nextDextTargetId % kCetusISCSIDextMaxTargets;
+                nextDextTargetId = (candidate + 1) % kCetusISCSIDextMaxTargets;
+                if (candidate == kCetusISCSIDextInitiatorID) continue;
+                bool inUse = false;
+                for (const auto& kv : dextTargetIds) {
+                    if (kv.second == candidate) { inUse = true; break; }
+                }
+                if (inUse) continue;
+                targetId = candidate;
+                found = true;
+                break;
+            }
+            if (!found) {
+                if (outError) *outError = "No free target ID in the virtual HBA";
+                return false;
+            }
         }
 
         /*

@@ -32,6 +32,12 @@
 
 enum {
     kCetusISCSIDextMaxTargets          = 64,
+    /*
+     * The controller's own SCSI ID (UserReportInitiatorIdentifier).  The
+     * framework will not create a target with this ID, so target IDs
+     * skip it.
+     */
+    kCetusISCSIDextInitiatorID         = 7,
     kCetusISCSIDextMaxTasksPerTarget   = 32,
     kCetusISCSIDextMaxTotalTasks       = 256,
     kCetusISCSIDextMaxCDBLength        = 16,

@@ -1510,7 +1510,7 @@ CetusISCSIDextVHBA::UserStartController_Impl()
 kern_return_t
 CetusISCSIDextVHBA::UserReportInitiatorIdentifier_Impl(uint64_t *id)
 {
-    if (id) *id = 7;
+    if (id) *id = kCetusISCSIDextInitiatorID;
     return kIOReturnSuccess;
 }
 
@@ -2826,6 +2826,12 @@ CetusISCSIDextVHBA::userCreateTarget(const void * args, uint32_t argsSize,
 
     const CetusISCSIDextCreateTargetArgs *a =
         static_cast<const CetusISCSIDextCreateTargetArgs *>(args);
+    if (a->targetId == kCetusISCSIDextInitiatorID) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget — FAILED: target id %u is the "
+               "controller's own SCSI ID", a->targetId);
+        return kIOReturnBadArgument;
+    }
+
 
     os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget — request: id=%u type=0x%02x "
            "capacity=%llu blocks blockSize=%u removable=%u readOnly=%u",
@@ -2933,8 +2939,36 @@ CetusISCSIDextVHBA::userCreateTarget(const void * args, uint32_t argsSize,
     CetusISCSIDextTarget *capturedTarget = t;
     capturedClient->retain();   /* paired with release at end of block */
 
-    ivars->auxiliaryQueue->DispatchAsync(^{
-        kern_return_t createRet = UserCreateTargetForID(capturedTargetId, nullptr);
+    /*
+     * Ordering: a target removed just before (a reconnect) has its
+     * UserDestroyTargetForID queued interruptQueue → auxiliaryQueue.  The
+     * create takes the same two serial hops, so it always runs after any
+     * destroy queued before it; dispatched straight to the auxiliary
+     * queue it could overtake a destroy still waiting behind completions
+     * on the interrupt queue, and the framework then refused the create.
+     * A create that still fails is retried briefly before rolling back.
+     */
+    IODispatchQueue *auxQ = ivars->auxiliaryQueue;
+    auto createBlock = ^{
+        kern_return_t createRet = kIOReturnError;
+        for (int attempt = 1; attempt <= 10; attempt++) {
+            createRet = UserCreateTargetForID(capturedTargetId, nullptr);
+            if (createRet == kIOReturnSuccess) {
+                if (attempt > 1) {
+                    os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget [aux queue] — "
+                           "UserCreateTargetForID(%u) succeeded on attempt %d", capturedTargetId, attempt);
+                }
+                break;
+            }
+            /* Removed meanwhile (slot cleared or reused): stop, and let the
+             * rollback below see that it no longer owns the target. */
+            if (ivars->targets[capturedTargetId] != capturedTarget ||
+                capturedTarget->state.load(std::memory_order_acquire) != CetusISCSIDextTargetState_Started) break;
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget [aux queue] — "
+                   "UserCreateTargetForID(%u) attempt %d failed: 0x%x; retrying",
+                   capturedTargetId, attempt, createRet);
+            IOSleep(200);
+        }
         if (createRet != kIOReturnSuccess) {
             os_log(OS_LOG_DEFAULT, LOG_PREFIX "userCreateTarget [aux queue] — "
                    "UserCreateTargetForID(%u) FAILED: 0x%x — rolling back",
@@ -2977,7 +3011,12 @@ CetusISCSIDextVHBA::userCreateTarget(const void * args, uint32_t argsSize,
             }
         }
         capturedClient->release();   /* paired with retain before dispatch */
-    });
+    };
+    if (ivars->interruptQueue) {
+        ivars->interruptQueue->DispatchAsync(^{ auxQ->DispatchAsync(createBlock); });
+    } else {
+        auxQ->DispatchAsync(createBlock);
+    }
 
     return kIOReturnSuccess;
 }
@@ -3104,7 +3143,9 @@ CetusISCSIDextVHBA::userRemoveTarget(uint32_t targetId,
     IODispatchQueue *aux = ivars->auxiliaryQueue;
     auto destroy = ^{
         aux->DispatchAsync(^{
-            UserDestroyTargetForID(capturedId);
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "userRemoveTarget [aux queue] — UserDestroyTargetForID(%u) start", capturedId);
+            kern_return_t r = UserDestroyTargetForID(capturedId);
+            os_log(OS_LOG_DEFAULT, LOG_PREFIX "userRemoveTarget [aux queue] — UserDestroyTargetForID(%u) done: 0x%x", capturedId, r);
         });
     };
     if (ivars->interruptQueue) {
