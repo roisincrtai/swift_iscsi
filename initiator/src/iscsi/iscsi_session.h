@@ -308,6 +308,13 @@ private:
     uint32_t m_nextPendingTaskSlot;
     std::array<PendingTaskSlot, kPendingTaskSlotCount> m_pendingTaskSlots;
     std::deque<uint32_t> m_pendingSendTaskTags;
+    // Outbound PDUs that carry a CmdSN, in the order the CmdSN was assigned.
+    // Pushed under m_taskMutex in the same critical section that assigns the
+    // CmdSN; sent only by drainOrderedTx(), one thread at a time.  The order
+    // on the wire therefore always equals the CmdSN order, whichever thread
+    // (bridge, I/O, NOP timer) produced the PDU.
+    std::deque<IscsiPdu> m_orderedTx;      // guarded by m_taskMutex
+    std::mutex m_orderedTxSendMutex;       // one sender at a time
     std::atomic<int> m_pendingTaskCount;
 
     std::thread m_nopThread;
@@ -353,6 +360,11 @@ private:
     bool scheduleTaskCommandLocked(uint32_t taskTag,
                                    IscsiPdu& commandPdu,
                                    DeferredDataOutBurst* deferredBurst);
+    bool buildTaskCommandLocked(uint32_t taskTag,
+                                IscsiPdu& commandPdu,
+                                DeferredDataOutBurst* deferredBurst);
+    void queueOrderedTxLocked(const IscsiPdu& pdu);
+    void drainOrderedTx();
     void flushQueuedTaskCommandsLocked(std::vector<IscsiPdu>& queuedCommandPdus,
                                        std::vector<DeferredDataOutBurst>& deferredBursts);
     void sendQueuedTaskCommands(const std::vector<IscsiPdu>& queuedCommandPdus,

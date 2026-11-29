@@ -341,6 +341,7 @@ void IscsiSession::login() {
     {
         std::lock_guard<std::mutex> lock(m_taskMutex);
         m_expStatSN = 0;
+        m_orderedTx.clear();
     }
     m_transportStallDisconnectIssued.store(false, std::memory_order_release);
 
@@ -362,12 +363,9 @@ void IscsiSession::logout() {
         std::lock_guard<std::mutex> lock(m_taskMutex);
         assignCmdSNForOutboundPduLocked(logoutPdu);
         logoutPdu.setExpStatSN(m_expStatSN);
+        queueOrderedTxLocked(logoutPdu);
     }
-
-    if (m_sendPduRequestedCallback) {
-        m_sendPduRequestedCallback(logoutPdu);
-        notePduTransmitted();
-    }
+    drainOrderedTx();
 }
 
 SessionState IscsiSession::state() const {
@@ -565,8 +563,9 @@ void IscsiSession::executeScsiCommand(const ByteArray& cdb,
         return;
     }
 
-    m_sendPduRequestedCallback(commandToSend);
-    notePduTransmitted();
+    // scheduleTaskCommandLocked() queued the stamped command; send it (and
+    // anything stamped before it) in CmdSN order.
+    drainOrderedTx();
     if (write) {
         m_bytesWritten.fetch_add(commandToSend.dataSegment().size(), std::memory_order_relaxed);
     }
@@ -616,19 +615,16 @@ void IscsiSession::abortTask(uint32_t taskTag, uint64_t lun) {
     }
 
     IscsiPdu taskMgmt = IscsiPdu::createTaskManagementRequest();
+    taskMgmt.setTaskManagementFunction(static_cast<uint8_t>(TaskManagementFunction::AbortTask));
+    taskMgmt.setLun(encodeLunSAM2(lun));
+    taskMgmt.setReferencedTaskTag(taskTag);
     {
         std::lock_guard<std::mutex> lock(m_taskMutex);
         assignCmdSNForOutboundPduLocked(taskMgmt);
         taskMgmt.setExpStatSN(m_expStatSN);
+        queueOrderedTxLocked(taskMgmt);
     }
-    taskMgmt.setTaskManagementFunction(static_cast<uint8_t>(TaskManagementFunction::AbortTask));
-    taskMgmt.setLun(encodeLunSAM2(lun));
-    taskMgmt.setReferencedTaskTag(taskTag);
-
-    if (m_sendPduRequestedCallback) {
-        m_sendPduRequestedCallback(taskMgmt);
-        notePduTransmitted();
-    }
+    drainOrderedTx();
 }
 
 void IscsiSession::resetLun(uint64_t lun) {
@@ -637,18 +633,15 @@ void IscsiSession::resetLun(uint64_t lun) {
     }
 
     IscsiPdu taskMgmt = IscsiPdu::createTaskManagementRequest();
+    taskMgmt.setTaskManagementFunction(static_cast<uint8_t>(TaskManagementFunction::LogicalUnitReset));
+    taskMgmt.setLun(encodeLunSAM2(lun));
     {
         std::lock_guard<std::mutex> lock(m_taskMutex);
         assignCmdSNForOutboundPduLocked(taskMgmt);
         taskMgmt.setExpStatSN(m_expStatSN);
+        queueOrderedTxLocked(taskMgmt);
     }
-    taskMgmt.setTaskManagementFunction(static_cast<uint8_t>(TaskManagementFunction::LogicalUnitReset));
-    taskMgmt.setLun(encodeLunSAM2(lun));
-
-    if (m_sendPduRequestedCallback) {
-        m_sendPduRequestedCallback(taskMgmt);
-        notePduTransmitted();
-    }
+    drainOrderedTx();
 }
 
 void IscsiSession::abortPendingCommands(const std::string& reason) {
@@ -667,11 +660,6 @@ void IscsiSession::sendTextRequest(const std::map<std::string, std::string>& par
     m_textCallback = std::move(callback);
 
     IscsiPdu textPdu = IscsiPdu::createTextRequest();
-    {
-        std::lock_guard<std::mutex> lock(m_taskMutex);
-        assignCmdSNForOutboundPduLocked(textPdu);
-        textPdu.setExpStatSN(m_expStatSN);
-    }
     textPdu.setTargetTransferTag(0xFFFFFFFF);
     textPdu.setTaskTag(nextTaskTag());
     textPdu.setTextParameters(params);
@@ -680,8 +668,13 @@ void IscsiSession::sendTextRequest(const std::map<std::string, std::string>& par
         "Sending TEXT request with " + std::to_string(params.size()) + " params");
 
     if (m_sendPduRequestedCallback) {
-        m_sendPduRequestedCallback(textPdu);
-        notePduTransmitted();
+        {
+            std::lock_guard<std::mutex> lock(m_taskMutex);
+            assignCmdSNForOutboundPduLocked(textPdu);
+            textPdu.setExpStatSN(m_expStatSN);
+            queueOrderedTxLocked(textPdu);
+        }
+        drainOrderedTx();
     } else if (m_textCallback) {
         auto cb = std::move(m_textCallback);
         m_textCallback = nullptr;
@@ -763,15 +756,19 @@ void IscsiSession::initNopTimer() {
             lock.unlock();
 
             if (state() == SessionState::LoggedIn && m_sendPduRequestedCallback) {
+                // An immediate PDU carries the current CmdSN without
+                // advancing it, so it must reach the target before the
+                // next command does; a strict target (istgt) drops the
+                // connection otherwise.  The ordered queue guarantees it.
                 IscsiPdu nopOut = IscsiPdu::createNopOut();
+                nopOut.setTargetTransferTag(0xFFFFFFFF);
                 {
                     std::lock_guard<std::mutex> taskLock(m_taskMutex);
                     assignCmdSNForOutboundPduLocked(nopOut);
                     nopOut.setExpStatSN(m_expStatSN);
+                    queueOrderedTxLocked(nopOut);
                 }
-                nopOut.setTargetTransferTag(0xFFFFFFFF);
-                m_sendPduRequestedCallback(nopOut);
-                notePduTransmitted();
+                drainOrderedTx();
             }
 
             lock.lock();
@@ -1385,9 +1382,56 @@ void IscsiSession::moveAllPendingTasksLocked(std::vector<PendingTask>& tasks) {
     }
 }
 
+void IscsiSession::queueOrderedTxLocked(const IscsiPdu& pdu) {
+    m_orderedTx.push_back(pdu);
+}
+
+/*
+ * Send every queued CmdSN-carrying PDU, oldest first.
+ *
+ * CmdSN is assigned under m_taskMutex but the socket write happens
+ * outside it, and three threads produce such PDUs (the bridge thread for
+ * new commands, the I/O thread when the CmdSN window reopens, the NOP
+ * timer).  Sending each PDU from the thread that stamped it let a later
+ * CmdSN overtake an earlier one on the wire; under load istgt then saw
+ * an immediate NOP-Out with a CmdSN below its ExpCmdSN and closed the
+ * connection.  Here the PDUs leave in stamp order: whoever
+ * holds m_orderedTxSendMutex sends the head of the queue, and a caller
+ * returns only after its own PDU has been written (by it or by the
+ * thread that was sending before it).
+ */
+void IscsiSession::drainOrderedTx() {
+    std::lock_guard<std::mutex> sendLock(m_orderedTxSendMutex);
+    for (;;) {
+        IscsiPdu pdu;
+        {
+            std::lock_guard<std::mutex> lock(m_taskMutex);
+            if (m_orderedTx.empty()) {
+                return;
+            }
+            pdu = std::move(m_orderedTx.front());
+            m_orderedTx.pop_front();
+        }
+        if (m_sendPduRequestedCallback) {
+            m_sendPduRequestedCallback(pdu);
+            notePduTransmitted();
+        }
+    }
+}
+
 bool IscsiSession::scheduleTaskCommandLocked(uint32_t taskTag,
                                              IscsiPdu& commandPdu,
                                              DeferredDataOutBurst* deferredBurst) {
+    if (!buildTaskCommandLocked(taskTag, commandPdu, deferredBurst)) {
+        return false;
+    }
+    queueOrderedTxLocked(commandPdu);
+    return true;
+}
+
+bool IscsiSession::buildTaskCommandLocked(uint32_t taskTag,
+                                          IscsiPdu& commandPdu,
+                                          DeferredDataOutBurst* deferredBurst) {
     PendingTask *task = lookupPendingTaskLocked(taskTag);
     if (!task) {
         return false;
@@ -1499,9 +1543,13 @@ void IscsiSession::sendQueuedTaskCommands(const std::vector<IscsiPdu>& queuedCom
         return;
     }
 
+    // The commands themselves were queued (in CmdSN order) by
+    // scheduleTaskCommandLocked(); queuedCommandPdus is kept for the
+    // statistics and to know whether there is anything to send.
+    if (!queuedCommandPdus.empty()) {
+        drainOrderedTx();
+    }
     for (const auto& pdu : queuedCommandPdus) {
-        m_sendPduRequestedCallback(pdu);
-        notePduTransmitted();
         if (pdu.getWriteBit()) {
             m_bytesWritten.fetch_add(pdu.dataSegment().size(), std::memory_order_relaxed);
         }
@@ -2560,19 +2608,16 @@ void IscsiSession::handleNopIn(const IscsiPdu& pdu) {
 
     if (targetTransferTag != 0xFFFFFFFF) {
         IscsiPdu nopOutPdu = IscsiPdu::createNopOut();
+        nopOutPdu.setTargetTransferTag(targetTransferTag);
         {
             std::lock_guard<std::mutex> lock(m_taskMutex);
             updateWindowFromPduLocked(pdu);
             flushQueuedTaskCommandsLocked(queuedCommandPdus, deferredBursts);
             assignCmdSNForOutboundPduLocked(nopOutPdu);
             nopOutPdu.setExpStatSN(m_expStatSN);
+            queueOrderedTxLocked(nopOutPdu);
         }
-        nopOutPdu.setTargetTransferTag(targetTransferTag);
-
-        if (m_sendPduRequestedCallback) {
-            m_sendPduRequestedCallback(nopOutPdu);
-            notePduTransmitted();
-        }
+        drainOrderedTx();
     } else {
         std::lock_guard<std::mutex> lock(m_taskMutex);
         updateWindowFromPduLocked(pdu);
@@ -2744,6 +2789,8 @@ void IscsiSession::abortAllPendingTasks(const std::string& reason) {
         std::lock_guard<std::mutex> lock(m_taskMutex);
         moveAllPendingTasksLocked(tasks);
         m_pendingSendTaskTags.clear();
+        // Queued commands point into the tasks' write buffers.
+        m_orderedTx.clear();
     }
     decrementPendingTaskCount(m_pendingTaskCount, static_cast<int>(tasks.size()));
 

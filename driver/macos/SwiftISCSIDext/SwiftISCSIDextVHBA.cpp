@@ -44,6 +44,7 @@
 #include <os/log.h>
 
 #include <atomic>
+#include <time.h>
 
 #include <DriverKit/IOLib.h>
 #include <DriverKit/IOBufferMemoryDescriptor.h>
@@ -356,6 +357,27 @@ struct SwiftISCSIDextVHBA_IVars {
     IOMemoryMap                *bundledRspMap = nullptr;
     uint64_t                    bundledCmdLen = 0;
     uint64_t                    bundledRspLen = 0;
+
+    /* ------------------------------------------------------------------ */
+    /*  Split segment-count contract                                       */
+    /* ------------------------------------------------------------------ */
+    /*
+     * See the comment above updateSegmentContract().  All four fields
+     * are read and written on workQueue only (UserProcessParallelTask,
+     * userRemoveTarget, UserReportHBAConstraints) — no lock.
+     *
+     *   probingLunMask[t]  bit (lun & 63) set while that LUN's storage
+     *                      stack may still be starting
+     *   probingSinceNs[t]  time of the target's last INQUIRY /
+     *                      READ CAPACITY (probe-window start)
+     *   probingLunCount    total bits set across all targets
+     *   publishedSegCount  IOMaximumSegmentCountRead/Write currently
+     *                      on the controller (0 = not published yet)
+     */
+    uint64_t                    probingLunMask[kSwiftISCSIDextMaxTargets] = {};
+    uint64_t                    probingSinceNs[kSwiftISCSIDextMaxTargets] = {};
+    uint32_t                    probingLunCount = 0;
+    uint64_t                    publishedSegCount = 0;
 
     /* ------------------------------------------------------------------ */
     /*  VHBA Stats (atomic, lock-free) — diagnostic counters               */
@@ -1627,6 +1649,153 @@ SwiftISCSIDextVHBA::UserDoesHBASupportMultiPathing_Impl(bool *result)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Split segment-count contract                                       */
+/* ------------------------------------------------------------------ */
+
+/*
+ * IOMaximumSegmentCountRead/Write on the controller is read by two
+ * kernel components that need different answers (the two facts are in
+ * the UserReportHBAConstraints comment):
+ *
+ *   IOBlockStorageDriver   needs 1.  It reads the key once, in
+ *                          handleStart, and from then on splits every
+ *                          request into physically contiguous runs —
+ *                          the only shape the DriverKit SCSI glue
+ *                          accepts without an IOMMU.
+ *   a mount (cluster_io)   needs >= 2.  It reads the key at mount time
+ *                          through DKIOCGETMAXSEGMENTCOUNTREAD/WRITE;
+ *                          with 1 xnu loops on zero-length I/O and
+ *                          drains the global I/O-buffer pool.
+ *
+ * Both walk the same registry chain, so the only thing that separates
+ * them is time: handleStart runs when a LUN's storage stack is built,
+ * a mount needs the media to exist and to have been read first.
+ *
+ *   probing starts  on INQUIRY or READ CAPACITY for a LUN.  SCSI
+ *                   Architecture Model sends INQUIRY before it creates
+ *                   any nub for the LUN, and for a fixed disk it sends
+ *                   READ CAPACITY (after waiting for the unit to become
+ *                   ready) right before it creates the storage nub.
+ *   probing ends    on the first READ/WRITE for that LUN (the media
+ *                   object exists, so handleStart has run), or
+ *                   kProbeWindowNs after the last probe command (a LUN
+ *                   that is not a disk, or a drive with no medium).
+ *
+ * While any LUN is probing the controller publishes
+ * kSegCountBlockLayer; otherwise kSegCountFilesystem.  The command
+ * that changes the answer is held until SetProperties has returned,
+ * so the kernel cannot act on it before the new value is in place.
+ *
+ * Runs on workQueue only (no lock).  Log token: SEGCOUNT.
+ */
+static constexpr uint64_t kSegCountBlockLayer = 1ULL;
+static constexpr uint64_t kSegCountFilesystem = 64ULL;   /* 64 x 16 KiB = the 1 MiB request cap */
+static constexpr uint64_t kProbeWindowNs      = 10ULL * 1000ULL * 1000ULL * 1000ULL;
+
+static uint64_t
+segmentContractNowNs()
+{
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
+static void
+publishSegmentCount(SwiftISCSIDextVHBA *self, SwiftISCSIDextVHBA_IVars *iv,
+                    uint64_t count, const char *why, uint32_t targetId, uint64_t lun)
+{
+    if (!self || !iv || iv->publishedSegCount == count) return;
+
+    /*
+     * The two extra keys are re-asserted with every change because the
+     * kernel glue replaces what UserReportHBAConstraints supplied with
+     * its defaults (32 addressable bits, 4-byte alignment; seen in the
+     * registry after start).  With 32 bits IOBlockStorageDriver cuts
+     * every run that lies above 4 GiB — all memory on Apple silicon —
+     * down to one page, i.e. one 16 KiB command per page.  We do no
+     * DMA, so any address and any alignment is fine.
+     */
+    OSDictionary *props = OSDictionary::withCapacity(4);
+    OSNumber     *num   = OSNumber::withNumber(count, 64);
+    OSNumber     *bits  = OSNumber::withNumber(64ULL, 64);
+    OSNumber     *align = OSNumber::withNumber(1ULL, 64);
+    kern_return_t ret   = kIOReturnNoMemory;
+    if (props && num && bits && align) {
+        props->setObject(kIOMaximumSegmentCountReadKey,  num);
+        props->setObject(kIOMaximumSegmentCountWriteKey, num);
+        props->setObject(kIOMaximumSegmentAddressableBitCountKey, bits);
+        props->setObject(kIOMinimumSegmentAlignmentByteCountKey,  align);
+        ret = self->SetProperties(props);
+        if (ret == kIOReturnSuccess) {
+            iv->publishedSegCount = count;
+        }
+    }
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "SEGCOUNT — IOMaximumSegmentCount → %llu "
+           "(%{public}s, target=%u lun=%llu, probing LUNs=%u) ret=0x%x",
+           (unsigned long long)count, why, targetId, (unsigned long long)lun,
+           iv->probingLunCount, ret);
+    OSSafeReleaseNULL(align);
+    OSSafeReleaseNULL(bits);
+    OSSafeReleaseNULL(num);
+    OSSafeReleaseNULL(props);
+}
+
+/*
+ * Called for every task before it is forwarded, and (with opcode 0xFF
+ * and removed=true) when a target goes away.
+ */
+static void
+updateSegmentContract(SwiftISCSIDextVHBA *self, SwiftISCSIDextVHBA_IVars *iv,
+                      uint32_t targetId, uint64_t lun,
+                      uint8_t opcode, uint8_t serviceAction, bool removed)
+{
+    if (!self || !iv || targetId >= kSwiftISCSIDextMaxTargets) return;
+
+    const uint64_t bit = 1ULL << (lun & 63ULL);
+    const uint64_t now = segmentContractNowNs();
+    const char    *why = "no LUN probing";
+
+    const bool probe =
+        opcode == 0x12                                   /* INQUIRY */
+        || opcode == 0x25                                /* READ CAPACITY (10) */
+        || (opcode == 0x9E && (serviceAction & 0x1F) == 0x10);  /* READ CAPACITY (16) */
+    const bool data =
+        opcode == 0x08 || opcode == 0x28 || opcode == 0xA8 || opcode == 0x88    /* READ 6/10/12/16 */
+        || opcode == 0x0A || opcode == 0x2A || opcode == 0xAA || opcode == 0x8A; /* WRITE 6/10/12/16 */
+
+    if (removed) {
+        iv->probingLunCount -= static_cast<uint32_t>(__builtin_popcountll(iv->probingLunMask[targetId]));
+        iv->probingLunMask[targetId] = 0;
+        why = "target removed";
+    } else if (probe) {
+        if (!(iv->probingLunMask[targetId] & bit)) {
+            iv->probingLunMask[targetId] |= bit;
+            iv->probingLunCount++;
+        }
+        iv->probingSinceNs[targetId] = now;
+        why = "LUN probing";
+    } else if (data && (iv->probingLunMask[targetId] & bit)) {
+        iv->probingLunMask[targetId] &= ~bit;
+        iv->probingLunCount--;
+        why = "first READ/WRITE";
+    }
+
+    /* Probe windows that ran out, on any target. */
+    if (iv->probingLunCount > 0) {
+        for (uint32_t i = 0; i < kSwiftISCSIDextMaxTargets; i++) {
+            if (iv->probingLunMask[i] != 0
+                && now - iv->probingSinceNs[i] > kProbeWindowNs) {
+                iv->probingLunCount -= static_cast<uint32_t>(__builtin_popcountll(iv->probingLunMask[i]));
+                iv->probingLunMask[i] = 0;
+                why = "probe window ended";
+            }
+        }
+    }
+
+    publishSegmentCount(self, iv,
+                        iv->probingLunCount > 0 ? kSegCountBlockLayer : kSegCountFilesystem,
+                        why, targetId, lun);
+}
+
+/* ------------------------------------------------------------------ */
 /*  HBA constraints (framework callback)                               */
 /* ------------------------------------------------------------------ */
 
@@ -1642,53 +1811,53 @@ SwiftISCSIDextVHBA::UserReportHBAConstraints_Impl(OSDictionary *constraints)
     }
 
     /*
-     * Multi-segment contract (2026-06-07, fix-fshang).
+     * Split segment-count contract.
      *
-     * History: the 2026-04-25 "single-segment contract" (segCount=1,
-     * segByteCount=128 KiB) cleared the 17 KiB rdisk cliff for
-     * user-space buffers, but raw dd/fio never exercised kernel UBC
-     * (filesystem cache) buffers.  Those are individually-faulted,
-     * physically-scattered pages: forcing segCount=1 makes the kernel
-     * manufacture contiguity for every buffered I/O, and under
-     * filesystem load (newfs + mount) macOS I/O wedges entirely at
-     * kernel level.
+     * Two facts about the kernel, both observed with kernel tracing:
      *
-     * New contract — page-granular scatter-gather:
-     *   segByteCount    = 16 KiB  (Apple Silicon kernel page; a
-     *                              segment never spans more than one
-     *                              page run, so NO physical contiguity
-     *                              is ever required of the buffer)
-     *   segCount        = 128     (128 × 16 KiB = 2 MiB)
-     *   maxByteCount    = 1 MiB   (per-request cap, unchanged — a
-     *                              1 MiB request needs ≤ 65 page
-     *                              segments even when misaligned,
-     *                              comfortably within 128)
-     *   maxTransferSize = 2 MiB   (UserGetDMASpecification; see below)
-     * Forum 805570 Rule 2: maxTransferSize ≥ segCount × segByteCount
-     *   → 2 MiB ≥ 128 × 16 KiB = 2 MiB  ✓ (equality, Apple's own
-     *     pattern per IORequest.cpp:37-43).
+     * 1. Every task must be ONE physically contiguous run.
+     *    IOUserSCSIParallelInterfaceController::ProcessParallelTask
+     *    prepares the task's IODMACommand and asks for exactly one
+     *    segment covering the whole transfer; anything else fails in
+     *    the kernel before the dext is called.  Our provider is
+     *    IOUserResources, which has no IOMMU mapper, so a segment is a
+     *    physical run.  IOBlockStorageDriver splits requests into such
+     *    runs only when IOMaximumSegmentCount is 1 (it reads the value
+     *    once, in handleStart).  With a larger value every transfer
+     *    over one page that is not physically contiguous fails (EIO).
+     *
+     * 2. A mount must NOT see IOMaximumSegmentCount == 1.  xnu's
+     *    cluster_io() computes a zero-length I/O when max_vectors is 1
+     *    and a request starts mid-page with a whole number of pages
+     *    left (any 4 KiB-block filesystem on 16 KiB pages).  It then
+     *    loops forever issuing zero-byte I/Os, takes every buffer in
+     *    the kernel's global I/O-buffer pool and all file I/O on the
+     *    machine stops (seen as a hang on mount after a diskutil
+     *    erase).  Any value >= 2 is safe.
+     *
+     * The same registry key feeds both readers, so the controller
+     * publishes 1 while a LUN's storage stack is starting and
+     * kSegCountFilesystem afterwards; see updateSegmentContract().
+     * The value reported here is the start-up one.
+     *
+     *   segCount        = 1       (block-layer view; filesystems see
+     *                              kSegCountFilesystem once probing ends)
+     *   segByteCount    = 1 MiB   (one contiguous run may be as large
+     *                              as a whole request)
+     *   maxByteCount    = 1 MiB   (per-request cap)
+     *   maxTransferSize = 2 MiB   (UserGetDMASpecification; the kernel
+     *                              uses it as the DMA segment-size
+     *                              limit, so it must be >= maxByteCount)
      *
      * The relay data path is segmentation-agnostic: the bridge maps
      * the per-task IOMD with IOConnectMapMemory64, which returns ONE
-     * virtually-contiguous range regardless of the buffer's physical
-     * layout, and the session layer bounds every transfer by the
-     * mapped slotSize (iscsi_session_context.cpp:1919/1990).  A
-     * defensive shorter-than-requested check in
-     * UserProcessParallelTask_Impl fails any truncated dext buffer
-     * loudly instead of transferring short data.
-     *
-     * NOTE on the retired claim: the previous in-code warning that
-     * "multi-segment loses data — the framework uses ONLY
-     * scatter-gather entry[0]" dated from 2026-04-24, the same day
-     * the zero-copy per-task buffers landed, and was observed against
-     * that immature copy path.  It is not substantiated against the
-     * current zero-copy path and is superseded by this contract.  If
-     * the closed framework ever does truncate, the
-     * GetLength < transferLength guard in UserProcessParallelTask
-     * reports it explicitly (log token: MULTISEG-TRUNCATION).
+     * virtually-contiguous range, and the session layer bounds every
+     * transfer by the mapped slotSize.  The GetLength < transferLength
+     * guard in UserProcessParallelTask (log token MULTISEG-TRUNCATION)
+     * stays as a defensive check.
      */
-    const uint64_t kPerSegmentByteLimit = 16ULL * 1024ULL;
-    const uint64_t kMaxSegmentCount     = 128ULL;
+    const uint64_t kPerSegmentByteLimit = 1ULL * 1024ULL * 1024ULL;
+    const uint64_t kMaxSegmentCount     = kSegCountBlockLayer;
     const uint64_t kSegAlignBytes       = 1ULL;                     /* 1-byte per-IOVA-segment alignment;
                                                                        virtual HBA over network does no
                                                                        hardware DMA, so any byte alignment
@@ -1771,6 +1940,8 @@ SwiftISCSIDextVHBA::UserReportHBAConstraints_Impl(OSDictionary *constraints)
                (unsigned long long)kMaxByteRWBytes);
 
         kern_return_t setRet = SetProperties(constraints);
+        /* publishedSegCount stays 0 so the first task makes
+         * updateSegmentContract publish the full key set. */
         os_log(OS_LOG_DEFAULT, LOG_PREFIX
                "UserReportHBAConstraints — SetProperties(constraints) returned 0x%x %s",
                setRet,
@@ -1831,11 +2002,10 @@ SwiftISCSIDextVHBA::UserGetDMASpecification_Impl(
     uint8_t *numAddressBits,
     DMAOutputSegmentType *segmentType)
 {
-    if (maxTransferSize) *maxTransferSize = 2ULL * 1024ULL * 1024ULL;  /* 2 MiB — multi-segment contract
-                                                     (2026-06-07): must satisfy Forum 805570 Rule 2,
-                                                     maxTransferSize ≥ segCount × segByteCount
-                                                     = 128 × 16 KiB = 2 MiB.  Per-request size stays
-                                                     capped at 1 MiB by kIOMaximumByteCountRead/WriteKey. */
+    if (maxTransferSize) *maxTransferSize = 2ULL * 1024ULL * 1024ULL;  /* 2 MiB.  The kernel passes this value
+                                                     to IODMACommand as BOTH maxSegmentSize and
+                                                     maxTransferSize, so it must be >= the 1 MiB
+                                                     kIOMaximumByteCountRead/WriteKey request cap. */
     if (alignment)       *alignment       = 1;    /* 2026-04-27: 64 → 1 byte; virtual HBA over network
                                                      does no hardware DMA, no alignment requirement. */
     if (numAddressBits)  *numAddressBits  = 64;   /* full 64-bit addressing */
@@ -2194,6 +2364,12 @@ SwiftISCSIDextVHBA::UserProcessParallelTask_Impl(
         const uint8_t *lb = parallelRequest.fLogicalUnitBytes;
         lun = ((uint64_t)(lb[0] & 0x3F) << 8) | (uint64_t)lb[1];
     }
+
+    /* Keep IOMaximumSegmentCount right for whoever reads it next; must
+     * happen before this task is forwarded (see updateSegmentContract). */
+    updateSegmentContract(this, ivars, targetId, lun,
+                          parallelRequest.fCommandDescriptorBlock[0],
+                          parallelRequest.fCommandDescriptorBlock[1], false);
 
     uint32_t transferLength = static_cast<uint32_t>(parallelRequest.fRequestedTransferCount);
 
@@ -2785,6 +2961,7 @@ SwiftISCSIDextVHBA::userRemoveTarget(uint32_t targetId,
             ivars->targets[targetId] = nullptr;
         }
     }
+    updateSegmentContract(this, ivars, targetId, 0, 0xFF, 0, true);
 
     /*
      * Step 5: clear UC's ownedTarget pointer.  UC must not retain a
@@ -2955,6 +3132,7 @@ SwiftISCSIDextVHBA::detachOrphanedTarget(SwiftISCSIDextTarget *t)
         ivars->targets[t->targetId] = nullptr;
         os_log(OS_LOG_DEFAULT, LOG_PREFIX "detachOrphanedTarget — cleared slot %u",
                t->targetId);
+        updateSegmentContract(this, ivars, t->targetId, 0, 0xFF, 0, true);
     }
 }
 
