@@ -54,6 +54,7 @@ struct InitiatorRuntime {
         config.load();
         InitiatorSettings settings = config.settings();
         initiator.setInitiatorName(settings.initiatorName);
+        initiator.setRecoveryPolicy(settings.maxRetries, settings.retryInterval);
 
         // Restore persisted discovery results into the runtime list so Swift UI
         // can show previously discovered targets immediately on startup.
@@ -116,6 +117,13 @@ struct InitiatorRuntime {
                     lastError = "Login failed";
                 }
                 cv.notify_all();
+            }
+        });
+
+        initiator.setSessionLoginFailedCallback([this](IscsiSession* session, const std::string& reason) {
+            std::lock_guard<std::mutex> guard(lock);
+            if (loginWait && session && session->targetName() == loginTarget) {
+                lastError = reason;     // reported when the session goes LoggedOut
             }
         });
 
@@ -726,6 +734,7 @@ extern "C" bool cetusiscsi_initiator_set_settings(void* handle,
 
     runtime->config.setSettings(settings);
     runtime->config.save();
+    runtime->initiator.setRecoveryPolicy(settings.maxRetries, settings.retryInterval);
     return true;
 }
 

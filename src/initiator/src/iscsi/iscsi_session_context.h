@@ -12,6 +12,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <thread>
+#include <vector>
 
 class SessionContext {
 public:
@@ -66,6 +67,13 @@ private:
     std::atomic<bool> m_connectionActive;
     std::atomic<bool> m_stopped;
 
+    // Session recovery: the delayed re-login runs on its own thread so the
+    // CMD thread keeps serving; stop() wakes and joins it.
+    std::thread m_recoveryThread;
+    std::mutex m_recoveryMutex;
+    std::condition_variable m_recoveryCv;
+    void scheduleReconnect(int delaySec);
+
     LoginSucceededCallback m_loginSucceededCallback;
     LoginFailedCallback m_loginFailedCallback;
     LogoutCompletedCallback m_logoutCompletedCallback;
@@ -94,5 +102,11 @@ private:
     // name the iSCSI task.  Guarded by m_dextTaskMutex.
     std::unordered_map<uint32_t, uint32_t> m_dextTagToItt;
     std::atomic<bool> m_dextRemoving{false};
+    // Driver tasks that arrived while the session was recovering; replayed
+    // once it is logged in again, failed if recovery gives up.  Guarded by
+    // m_dextTaskMutex.
+    std::vector<struct DextTaskRequest> m_parkedDextTasks;
+    void replayParkedDextTasks();
+    void failParkedDextTasks(const char* reason);
 #endif
 };

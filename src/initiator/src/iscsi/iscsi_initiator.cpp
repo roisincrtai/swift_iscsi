@@ -110,6 +110,7 @@ IscsiSession* IscsiInitiator::createSession(const IscsiTargetInfo& target, const
         session->setInitiatorName(m_initiatorName);
         session->setTargetInfo(target);
         session->setSessionType(SessionType::Normal);
+        session->setRecoveryPolicy(m_recoveryMaxAttempts, m_recoveryIntervalSec);
         if (creds.chapEnabled) {
             session->setAuthCredentials(creds);
         }
@@ -122,6 +123,17 @@ IscsiSession* IscsiInitiator::createSession(const IscsiTargetInfo& target, const
             }
             if (callback) {
                 callback(session, state);
+            }
+        });
+
+        context->setLoginFailedCallback([this, session](const std::string& reason) {
+            SessionLoginFailedCallback callback;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                callback = m_sessionLoginFailedCallback;
+            }
+            if (callback) {
+                callback(session, reason);
             }
         });
 
@@ -321,6 +333,22 @@ void IscsiInitiator::setSessionRemovedCallback(SessionRemovedCallback callback) 
 void IscsiInitiator::setSessionStateChangedCallback(SessionStateChangedCallback callback) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_sessionStateChangedCallback = std::move(callback);
+}
+
+void IscsiInitiator::setRecoveryPolicy(int maxAttempts, int intervalSec) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_recoveryMaxAttempts = maxAttempts;
+    m_recoveryIntervalSec = intervalSec;
+    for (auto& [name, managed] : m_sessionsByTarget) {
+        if (managed.session) {
+            managed.session->setRecoveryPolicy(maxAttempts, intervalSec);
+        }
+    }
+}
+
+void IscsiInitiator::setSessionLoginFailedCallback(SessionLoginFailedCallback callback) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_sessionLoginFailedCallback = std::move(callback);
 }
 
 SessionContext* IscsiInitiator::contextForSession(IscsiSession* session) const {

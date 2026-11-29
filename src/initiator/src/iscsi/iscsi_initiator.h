@@ -29,6 +29,8 @@ public:
     using SessionCreatedCallback = std::function<void(IscsiSession*)>;
     using SessionRemovedCallback = std::function<void(const std::string&)>;
     using SessionStateChangedCallback = std::function<void(IscsiSession*, SessionState)>;
+    // Why a login was refused (e.g. "Login failed: status 2.1 (authentication failed ...)").
+    using SessionLoginFailedCallback = std::function<void(IscsiSession*, const std::string&)>;
     using ScsiCommandCompletedCallback = std::function<void(ScsiTaskResult)>;
 
     IscsiInitiator();
@@ -88,6 +90,9 @@ public:
     void setSessionCreatedCallback(SessionCreatedCallback callback);
     void setSessionRemovedCallback(SessionRemovedCallback callback);
     void setSessionStateChangedCallback(SessionStateChangedCallback callback);
+    void setSessionLoginFailedCallback(SessionLoginFailedCallback callback);
+    // Applied to sessions created afterwards and to existing ones.
+    void setRecoveryPolicy(int maxAttempts, int intervalSec);
 
 private:
     struct ManagedSession {
@@ -106,6 +111,9 @@ private:
     SessionCreatedCallback m_sessionCreatedCallback;
     SessionRemovedCallback m_sessionRemovedCallback;
     SessionStateChangedCallback m_sessionStateChangedCallback;
+    SessionLoginFailedCallback m_sessionLoginFailedCallback;
+    int m_recoveryMaxAttempts = 3;
+    int m_recoveryIntervalSec = 5;
 
     SessionContext* contextForSession(IscsiSession* session) const;
     void wireDiscoveryCallbacks();

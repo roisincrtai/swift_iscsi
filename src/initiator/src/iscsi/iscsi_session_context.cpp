@@ -1042,15 +1042,94 @@ void SessionContext::stop() {
         }
     }
 
+    m_recoveryCv.notify_all();
+    if (m_recoveryThread.joinable()) {
+        m_recoveryThread.join();
+    }
+
     m_cmdRunning.store(false, std::memory_order_release);
     m_cmdCv.notify_all();
     if (m_cmdThread.joinable()) {
         m_cmdThread.join();
     }
 
+#ifdef __APPLE__
+    {
+        std::lock_guard<std::mutex> lock(m_dextTaskMutex);
+        m_parkedDextTasks.clear();      // the driver drains them on close
+    }
+#endif
+
     std::lock_guard<std::mutex> lock(m_mutex);
     m_session.reset();
 }
+
+void SessionContext::scheduleReconnect(int delaySec) {
+    // Called from the CMD or I/O thread; never joins the calling thread.
+    if (m_recoveryThread.joinable() &&
+        m_recoveryThread.get_id() != std::this_thread::get_id()) {
+        m_recoveryThread.join();
+    }
+    if (m_recoveryThread.joinable()) {
+        m_recoveryThread.detach();
+    }
+    IscsiLogger::instance()->info("Session",
+        "Reconnecting in " + std::to_string(delaySec) + " s");
+    m_recoveryThread = std::thread([this, delaySec]() {
+        {
+            std::unique_lock<std::mutex> lock(m_recoveryMutex);
+            m_recoveryCv.wait_for(lock, std::chrono::seconds(delaySec), [this]() {
+                return m_stopped.load(std::memory_order_acquire);
+            });
+        }
+        if (m_stopped.load(std::memory_order_acquire)) {
+            return;
+        }
+        postToCmd([this]() {
+            if (!m_stopped.load(std::memory_order_acquire)) {
+                reconnect();
+            }
+        });
+    });
+}
+
+#ifdef __APPLE__
+void SessionContext::replayParkedDextTasks() {
+    std::vector<DextTaskRequest> tasks;
+    {
+        std::lock_guard<std::mutex> lock(m_dextTaskMutex);
+        tasks.swap(m_parkedDextTasks);
+    }
+    if (!tasks.empty()) {
+        IscsiLogger::instance()->info("DEXT",
+            "Replaying " + std::to_string(tasks.size()) + " task(s) held during session recovery");
+    }
+    for (const auto& t : tasks) {
+        onDextTaskRequested(t);
+    }
+}
+
+void SessionContext::failParkedDextTasks(const char* reason) {
+    std::vector<DextTaskRequest> tasks;
+    DextBridge* bridge = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(m_dextTaskMutex);
+        tasks.swap(m_parkedDextTasks);
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        bridge = m_dextBridge;
+    }
+    if (tasks.empty() || !bridge) {
+        return;
+    }
+    IscsiLogger::instance()->warn("DEXT",
+        "Failing " + std::to_string(tasks.size()) + " held task(s): " + reason);
+    for (const auto& t : tasks) {
+        bridge->completeScsiCmd(t.taskTag, kCetusISCSIDextTaskFailed, {}, 0);
+    }
+}
+#endif
 
 void SessionContext::reconnect() {
     // -----------------------------------------------------------------
@@ -1367,6 +1446,13 @@ void SessionContext::wireSignals() {
     }
 
     m_session->setStateChangedCallback([this](SessionState state) {
+#ifdef __APPLE__
+        if (state == SessionState::LoggedIn) {
+            postToCmd([this]() { replayParkedDextTasks(); });
+        } else if (state == SessionState::LoggedOut && m_session && !m_session->isRecovering()) {
+            postToCmd([this]() { failParkedDextTasks("session not logged in"); });
+        }
+#endif
         StateChangedCallback callback;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -1504,6 +1590,11 @@ void SessionContext::wireSignals() {
     m_session->setReconnectRequestedCallback(
         [this](const std::string& host, uint16_t port) {
             (void)host; (void)port;  // already applied to session targetInfo
+            const bool recovering = m_session && m_session->isRecovering();
+            if (recovering) {
+                scheduleReconnect(m_session->recoveryIntervalSec());
+                return;
+            }
             postToCmd([this]() {
                 if (m_stopped.load(std::memory_order_acquire)) {
                     return;
@@ -1883,6 +1974,16 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
         }
 
         if (!isLoggedIn()) {
+            IscsiSession* s = session();
+            if (s && s->isRecovering()) {
+                // Held until the session is back (or recovery gives up).
+                {
+                    std::lock_guard<std::mutex> lock(m_dextTaskMutex);
+                    m_parkedDextTasks.push_back(request);
+                }
+                releaseTask();
+                return;
+            }
             {
                 char buf[128];
                 std::snprintf(buf, sizeof(buf), "[DEXT] Task %u rejected — session not logged in",
@@ -2326,10 +2427,6 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                             status = kCetusISCSIDextTaskFailed;
                         }
 
-                        if (result.overflow) {
-                            status = kCetusISCSIDextTaskFailed;
-                        }
-
                         // CONDITION MET completes the command like GOOD.
                         const bool completedOk = status == kCetusISCSIDextTaskGood
                                               || status == kCetusISCSIDextTaskConditionMet;
@@ -2340,7 +2437,9 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                             }
                         } else if (completedOk) {
                             actualLength = dataOutSize;
-                            if (result.hasResidualCount) {
+                            // An overflow residual counts data the target
+                            // wanted beyond what was sent; all was taken.
+                            if (result.hasResidualCount && result.underflow) {
                                 if (result.residualCount <= dataOutSize) {
                                     actualLength = dataOutSize - result.residualCount;
                                 } else {

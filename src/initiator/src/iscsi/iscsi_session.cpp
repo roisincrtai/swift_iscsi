@@ -357,6 +357,8 @@ void IscsiSession::logout() {
     }
 
     IscsiLogger::instance()->info("Session", "Logout requested");
+    m_recovering = false;          // a requested logout is not a failure
+    m_recoveryAttemptsLeft = 0;
     setState(SessionState::LogoutInProgress);
 
     IscsiPdu logoutPdu = IscsiPdu::createLogoutRequest();
@@ -435,6 +437,10 @@ uint32_t IscsiSession::executeScsiCommand(const ByteArray& cdb,
     if (write) {
         cmdFlags |= 0x20;
         m_writeOps.fetch_add(1, std::memory_order_relaxed);
+        // Counted once here: immediate and unsolicited data go out zero-copy
+        // (their PDUs carry no owned data segment) and solicited data in
+        // several Data-Out paths.
+        m_bytesWritten.fetch_add(expectedDataLen, std::memory_order_relaxed);
     }
 
     uint32_t immediateDataLen = 0;
@@ -567,9 +573,6 @@ uint32_t IscsiSession::executeScsiCommand(const ByteArray& cdb,
     // scheduleTaskCommandLocked() queued the stamped command; send it (and
     // anything stamped before it) in CmdSN order.
     drainOrderedTx();
-    if (write) {
-        m_bytesWritten.fetch_add(commandToSend.dataSegment().size(), std::memory_order_relaxed);
-    }
 
     if (deferredBurst.length > 0) {
         {
@@ -1192,6 +1195,26 @@ void IscsiSession::onConnectionError(const std::string& error) {
         return;
     }
 
+    // Session recovery (ERL 0): a logged-in session whose connection drops
+    // (target restart, network loss) logs in again; a failed attempt while
+    // recovering schedules the next one until the attempts run out.
+    if (current == SessionState::LoggedIn && m_recoveryMaxAttempts > 0) {
+        m_recoveryAttemptsLeft = m_recoveryMaxAttempts;
+        m_recovering = true;
+    }
+    if (m_recovering && m_recoveryAttemptsLeft > 0) {
+        const int attempt = m_recoveryMaxAttempts - m_recoveryAttemptsLeft + 1;
+        --m_recoveryAttemptsLeft;
+        requestSessionReconnect("connection lost (" + error + "); reconnect attempt " +
+                                std::to_string(attempt) + " of " +
+                                std::to_string(m_recoveryMaxAttempts));
+        return;
+    }
+    if (m_recovering) {
+        IscsiLogger::instance()->error("Session", "Session recovery gave up: " + error);
+        m_recovering = false;
+    }
+
     setState(SessionState::LoggedOut);
     m_loginInProgress = false;
     abortAllPendingTasks("Connection error: " + error);
@@ -1227,6 +1250,11 @@ void IscsiSession::setSendPduRequestedCallback(SendPduRequestedCallback callback
 
 void IscsiSession::setDigestNegotiatedCallback(DigestNegotiatedCallback callback) {
     m_digestNegotiatedCallback = std::move(callback);
+}
+
+void IscsiSession::setRecoveryPolicy(int maxAttempts, int intervalSec) {
+    m_recoveryMaxAttempts = std::max(0, maxAttempts);
+    m_recoveryIntervalSec = std::max(1, intervalSec);
 }
 
 void IscsiSession::setDisconnectRequestedCallback(DisconnectRequestedCallback callback) {
@@ -1738,11 +1766,6 @@ void IscsiSession::sendQueuedTaskCommands(const std::vector<IscsiPdu>& queuedCom
     if (!queuedCommandPdus.empty()) {
         drainOrderedTx();
     }
-    for (const auto& pdu : queuedCommandPdus) {
-        if (pdu.getWriteBit()) {
-            m_bytesWritten.fetch_add(pdu.dataSegment().size(), std::memory_order_relaxed);
-        }
-    }
 
     for (const auto& burst : deferredBursts) {
         if (burst.length == 0) {
@@ -1924,10 +1947,25 @@ void IscsiSession::processLoginResponse(const IscsiPdu& pdu) {
 
     if (statusClass != 0) {
         m_loginInProgress = false;
+        m_recovering = false;       // a refused login is not a transport problem
         if (m_loginFailedCallback) {
+            // RFC 7143 §11.13.5
+            const char* reason = "";
+            if (statusClass == 2) {
+                switch (statusDetail) {
+                case 1: reason = " (authentication failed: check the CHAP credentials)"; break;
+                case 2: reason = " (this initiator is not authorized for the target)"; break;
+                case 3: reason = " (target not found)"; break;
+                case 4: reason = " (target removed)"; break;
+                case 7: reason = " (missing parameter)"; break;
+                default: reason = " (initiator error)"; break;
+                }
+            } else if (statusClass == 3) {
+                reason = statusDetail == 2 ? " (target out of resources)" : " (target error)";
+            }
             std::ostringstream oss;
             oss << "Login failed: status " << static_cast<int>(statusClass)
-                << "." << static_cast<int>(statusDetail);
+                << "." << static_cast<int>(statusDetail) << reason;
             m_loginFailedCallback(oss.str());
         }
         if (m_disconnectRequestedCallback) {
@@ -2001,6 +2039,9 @@ void IscsiSession::processLoginResponse(const IscsiPdu& pdu) {
     } else if (m_currentLoginStage == LoginStage::OperationalNegotiation) {
         applyNegotiatedParams(params);
         m_currentLoginStage = LoginStage::FullFeaturePhase;
+        if (m_recovering.exchange(false)) {
+            IscsiLogger::instance()->info("Session", "Session recovered");
+        }
         m_tsih = pdu.tsih();
         {
             std::lock_guard<std::mutex> lock(m_taskMutex);
@@ -2309,10 +2350,11 @@ void IscsiSession::handleScsiResponse(const IscsiPdu& pdu) {
              * recv()'d directly into the IOMD mapping.
              */
             result.readBytesReceived = task->readBytesReceived;
-            result.success = (result.status == 0 && result.response == 0 && !result.overflow);
-            if (result.overflow) {
-                result.errorMessage = "Target reported iSCSI overflow";
-            } else if (result.underflow) {
+            // Overflow (RFC 7143 §11.4.5.1) only says the target had more
+            // data than the expected length (e.g. an allocation length
+            // smaller than the full answer); the expected length moved.
+            result.success = (result.status == 0 && result.response == 0);
+            if (result.underflow) {
                 const uint32_t expectedLength = task->originalPdu.expectedDataTransferLength();
                 if (result.residualCount > expectedLength) {
                     result.success = false;
@@ -2492,12 +2534,10 @@ void IscsiSession::handleDataIn(const IscsiPdu& pdu) {
                         result.overflow = overflow;
                         result.hasResidualCount = (underflow || overflow);
                         result.residualCount = residualCount;
-                        result.success = (result.status == 0 && result.response == 0 && !result.overflow);
+                        result.success = (result.status == 0 && result.response == 0);
                         if (result.underflow && result.residualCount > expectedLength) {
                             result.success = false;
                             result.errorMessage = "Target reported invalid residual underflow";
-                        } else if (result.overflow) {
-                            result.errorMessage = "Target reported iSCSI overflow";
                         }
                         result.readBytesReceived = task->readBytesReceived;
                         callback = std::move(task->callback);
@@ -2581,7 +2621,6 @@ uint32_t IscsiSession::sendDataOutPDUs(uint32_t taskTag, uint32_t targetTransfer
         if (m_sendPduRequestedCallback) {
             m_sendPduRequestedCallback(dataOutPdu);
             notePduTransmitted();
-            m_bytesWritten.fetch_add(chunkLen, std::memory_order_relaxed);
         }
 
         offset += chunkLen;

@@ -213,6 +213,12 @@ public:
     void setDigestNegotiatedCallback(DigestNegotiatedCallback callback);
     void setDisconnectRequestedCallback(DisconnectRequestedCallback callback);
     void setReconnectRequestedCallback(ReconnectRequestedCallback callback);
+
+    // Session recovery: after the connection of a logged-in session is lost,
+    // log in again up to maxAttempts times, intervalSec apart (0 disables).
+    void setRecoveryPolicy(int maxAttempts, int intervalSec);
+    bool isRecovering() const { return m_recovering.load(); }
+    int recoveryIntervalSec() const { return m_recoveryIntervalSec; }
     void setTargetRequestedLogoutCallback(TargetRequestedLogoutCallback callback);
 
     // RFC 3720/7143 "TargetAddress" key format: host[:port][,portal_group_tag]
@@ -338,6 +344,10 @@ private:
 
     LoginStage m_currentLoginStage;
     bool m_loginInProgress;
+    int m_recoveryMaxAttempts = 0;
+    int m_recoveryIntervalSec = 5;
+    int m_recoveryAttemptsLeft = 0;
+    std::atomic<bool> m_recovering{false};
 
     std::atomic<uint32_t> m_nextTaskTag;
     uint32_t m_nextPendingTaskSlot;
