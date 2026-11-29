@@ -111,6 +111,12 @@ if(ENABLE_SCSI_CONFORMANCE)
     add_subdirectory(src/tools/scsi-conformance)
 endif()
 
+# iscsi-stress — concurrency, robustness and stability tests; build/bin/.
+option(ENABLE_ISCSI_STRESS "Build the iscsi-stress test tool" ON)
+if(ENABLE_ISCSI_STRESS AND NOT WIN32)
+    add_subdirectory(src/tools/iscsi-stress)
+endif()
+
 option(ENABLE_POSIX_ISTGT "Build posix-istgt reference target (POSIX only)" ON)
 if(ENABLE_POSIX_ISTGT AND NOT WIN32)
     add_subdirectory(src/tools/posix-istgt)
