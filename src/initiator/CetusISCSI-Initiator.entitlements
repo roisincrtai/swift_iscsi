@@ -25,7 +25,7 @@
     <!-- DEXT UserClient access -->
     <key>com.apple.developer.driverkit.userclient-access</key>
     <array>
-        <string>com.swiftiscsi.initiator.dext.vhba</string>
+        <string>com.cetuslab.cetusiscsi.initiator.dext.vhba</string>
     </array>
 </dict>
 </plist>
