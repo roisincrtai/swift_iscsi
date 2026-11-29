@@ -1441,7 +1441,11 @@ CetusISCSIDextUserClient::drainPendingTasks()
                 resp.version                   = kScsiUserParallelTaskResponseCurrentVersion1;
                 resp.fTargetID                 = targetID;
                 resp.fControllerTaskIdentifier = ctrlTaskID;
-                resp.fCompletionStatus         = kSCSITaskStatus_DeliveryFailure;
+                // The target is going away: report the device as gone
+                // (a plain delivery failure starts the SCSI family's
+                // recovery, and the target device never finishes
+                // terminating).
+                resp.fCompletionStatus         = kSCSITaskStatus_DeviceNotPresent;
                 resp.fServiceResponse          = kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
                 hba->completeParallelTaskAndRelease(action,
                                                     resp,

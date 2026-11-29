@@ -2343,19 +2343,42 @@ CetusISCSIDextVHBA::UserProcessParallelTask_Impl(
         t = targetTryRetain(ivars->targets[targetId]);
     }
 
+    /*
+     * A task for a target that is gone (removed, or being removed) is
+     * accepted and completed as DEVICE NOT PRESENT: the upper layers then
+     * treat the device as detached.  A synchronous delivery failure makes
+     * the SCSI family start its own recovery for the controller, which
+     * holds up the next target's discovery.
+     */
+    auto completeDeviceGone = [&](const char *why) {
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — target %u %s: "
+               "completing as device not present", targetId, why);
+        if (!completion) {
+            failParallelTask(parallelRequest, response, completion, this, SUPERDISPATCH);
+            return;
+        }
+        SCSIUserParallelResponse r = {};
+        r.version = kScsiUserParallelTaskResponseCurrentVersion1;
+        r.fTargetID = parallelRequest.fTargetID;
+        r.fControllerTaskIdentifier = parallelRequest.fControllerTaskIdentifier;
+        r.fServiceResponse = kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
+        r.fCompletionStatus = kSCSITaskStatus_DeviceNotPresent;
+        r.fBytesTransferred = 0;
+        r.fSenseLength = 0;
+        completion->retain();                   // completeParallelTask releases it
+        completeParallelTask(completion, r, 0);
+        if (response) *response = kSCSIServiceResponse_Request_In_Process;
+    };
+
     if (!t) {
-        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — REJECTED: "
-               "target %u unavailable (no slot or draining)", targetId);
-        failParallelTask(parallelRequest, response, completion, this, SUPERDISPATCH);
+        completeDeviceGone("unavailable (no slot or draining)");
         return kIOReturnSuccess;
     }
 
     CetusISCSIDextUserClient *client = t->uc;
     if (!client) {
-        os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — REJECTED: "
-               "target %u has no UC", targetId);
         targetRelease(t);
-        failParallelTask(parallelRequest, response, completion, this, SUPERDISPATCH);
+        completeDeviceGone("has no user client");
         return kIOReturnSuccess;
     }
 
@@ -3066,10 +3089,29 @@ CetusISCSIDextVHBA::userRemoveTarget(uint32_t targetId,
     os_log(OS_LOG_DEFAULT, LOG_PREFIX "userRemoveTarget — target %u destroyed; "
            "dispatching UserDestroyTargetForID on auxiliary queue", targetId);
 
+    /*
+     * Completions are delivered on interruptQueue (completeParallelTask),
+     * and drainPendingTasks above has just queued one for every task this
+     * target still had.  The framework must receive them before the
+     * target is destroyed: a completion that arrives for a target it has
+     * already torn down is dropped, and its SCSIParallelTask never goes
+     * back to the controller's pool (after enough such disconnects under
+     * load the pool is empty and new targets cannot even send INQUIRY).
+     * interruptQueue is serial, so hopping through it orders the destroy
+     * after every completion already queued.
+     */
     uint32_t capturedId = targetId;
-    ivars->auxiliaryQueue->DispatchAsync(^{
-        UserDestroyTargetForID(capturedId);
-    });
+    IODispatchQueue *aux = ivars->auxiliaryQueue;
+    auto destroy = ^{
+        aux->DispatchAsync(^{
+            UserDestroyTargetForID(capturedId);
+        });
+    };
+    if (ivars->interruptQueue) {
+        ivars->interruptQueue->DispatchAsync(destroy);
+    } else {
+        destroy();
+    }
 
     return kIOReturnSuccess;
 }
