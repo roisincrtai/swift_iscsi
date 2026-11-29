@@ -42,6 +42,11 @@ else()
     endif()
 endif()
 
+# Driver architectures.  On Apple silicon a DriverKit driver must be arm64e;
+# Xcode's DriverKit default (arm64, x86_64) builds a driver macOS will not
+# launch there.
+set(SWIFTISCSI_DEXT_ARCHS "arm64e x86_64" CACHE STRING "Architectures for the DriverKit extension")
+
 set(SWIFTISCSI_DEXT_SYMROOT "${BUILD_OUTPUT_ROOT}/dext")
 set(SWIFTISCSI_DEXT_OBJROOT "${SWIFTISCSI_DEXT_SYMROOT}/obj")
 set(SWIFTISCSI_DEXT_BIN_DIR "${BUILD_OUTPUT_ROOT}/unsigned")
@@ -67,6 +72,7 @@ add_custom_command(
         SYMROOT=${SWIFTISCSI_DEXT_SYMROOT}
         OBJROOT=${SWIFTISCSI_DEXT_OBJROOT}
         ONLY_ACTIVE_ARCH=NO
+        "ARCHS=${SWIFTISCSI_DEXT_ARCHS}"
         CODE_SIGN_IDENTITY=
         CODE_SIGN_STYLE=Manual
         CODE_SIGNING_REQUIRED=NO
