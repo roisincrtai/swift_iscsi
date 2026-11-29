@@ -266,8 +266,8 @@ if(APPLE)
     set(SIGNED_APP "${DEPLOY_DIR}/Swift iSCSI Target.app")
     set(DMG_OUTPUT "${DEPLOY_DIR}/Swift iSCSI Target-${PROJECT_VERSION}.dmg")
 
-    set(MACDEPLOY_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/macos/macdeploy.sh")
-    set(STRIP_SIGNATURE_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/macos/strip_signature.sh")
+    set(MACDEPLOY_SCRIPT "${CMAKE_SOURCE_DIR}/src/scripts/macos/macdeploy.sh")
+    set(STRIP_SIGNATURE_SCRIPT "${CMAKE_SOURCE_DIR}/src/scripts/macos/strip_signature.sh")
 
     # --- sign target ---
     # Runs macdeploy.sh which copies unsigned .app to deploy/, codesigns with

@@ -7,9 +7,9 @@ file-backed virtual disks over iSCSI.
 
 ## Architecture
 
-- **Initiator app** (`initiator/`): SwiftUI front end and a C++ iSCSI core
+- **Initiator app** (`src/initiator/`): SwiftUI front end and a C++ iSCSI core
   (discovery, login, sessions, PDUs over TCP).
-- **Driver extension** (`driver/macos/SwiftISCSIDext`): a virtual SCSI HBA
+- **Driver extension** (`src/driver/macos/SwiftISCSIDext`): a virtual SCSI HBA
   (`IOUserSCSIParallelInterfaceController`). It speaks no iSCSI; it relays
   each SCSI task to the app.
 - **App ↔ driver**: the app opens the driver's user client. Task descriptors
@@ -19,9 +19,12 @@ file-backed virtual disks over iSCSI.
 - **Target app** (`target/`): SwiftUI front end and a C++ iSCSI target.
 - **Shared code** (`shared/`): iSCSI PDUs and authentication, SCSI helpers,
   TCP, platform paths.
-- **`posix-istgt/`**: a POSIX port of the istgt target, used as a reference
-  target for testing.
-- **`macvm/`** (submodule): scriptable macOS guest VMs for testing the driver.
+- **`src/tools/posix-istgt/`**: a POSIX port of the istgt target, used as a
+  reference target for testing.
+- **`src/submodules/macvm/`** (submodule): scriptable macOS guest VMs for
+  testing the driver.
+- **`src/scripts/`**: packaging and test scripts; **`share/`**: icons and
+  design notes.
 
 ## Build
 
@@ -29,7 +32,7 @@ Requires macOS 14 or later on Apple silicon, Xcode 15 or later (with the
 DriverKit SDK) and CMake 3.25 or later.
 
 ```sh
-cmake --preset macos -DENABLE_POSIX_ISTGT=OFF
+cmake --preset macos
 cmake --build --preset macos -j
 ```
 
@@ -38,32 +41,31 @@ cmake --build --preset macos -j
 | `build/unsigned/` | unsigned apps and driver extension |
 | `build/dist/` | signed apps and `.dmg` installers |
 
-`-DENABLE_POSIX_ISTGT=OFF` skips the reference target: it needs
-`posix-istgt/src/config.h` and `posix-istgt/src/build.h`, which are not in
-this repository.
+The reference target is built into `build/posix-istgt/`;
+`-DENABLE_POSIX_ISTGT=OFF` skips it.
 
 Signing uses your own identity; none is stored in this repository. By default
 the build picks the first `Apple Development` or `Developer ID Application`
 identity in your keychain and falls back to ad-hoc signing. To choose one:
 
 ```sh
-cmake --preset macos -DENABLE_POSIX_ISTGT=OFF -DCODE_SIGN_IDENTITY="<your signing identity>"
+cmake --preset macos -DCODE_SIGN_IDENTITY="<your signing identity>"
 ```
 
 `-DCODE_SIGN_IDENTITY=-` forces ad-hoc signing.
 
-`macvm/` is not part of this build. Fetch it with
+`src/submodules/macvm/` is not part of this build. Fetch it with
 `git submodule update --init` and see its own README.
 
 ## Install
 
 1. Open a `.dmg` from `build/dist/` and drag the app to `/Applications`.
-2. Initiator only: open Settings, click **Install Driver**, and approve the
-   system extension in System Settings.
+2. Initiator only: in the app, open **Virtual HBA**, click **Install Driver**,
+   and approve the driver extension in System Settings.
 
 The driver extension needs the DriverKit entitlements listed in
-`driver/macos/SwiftISCSIDext/SwiftISCSIDext.entitlements`. macOS loads it only
+`src/driver/macos/SwiftISCSIDext/SwiftISCSIDext.entitlements`. macOS loads it only
 if your signing identity is provisioned for them, or on a development machine
-or VM set up for unsigned system extensions (see `macvm/`).
+or VM set up for unsigned system extensions (see `src/submodules/macvm/`).
 
 See `license.txt` for the license.

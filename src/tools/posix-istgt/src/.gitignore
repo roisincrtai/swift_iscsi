@@ -1,0 +1,4 @@
+*.o
+istgt
+istgtcontrol
+stamp-depend

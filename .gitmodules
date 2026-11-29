@@ -1,4 +1,4 @@
 [submodule "macvm"]
-	path = macvm
+	path = src/submodules/macvm
 	url = git@github.com:roisincrtai/MacVM.git
 	branch = main

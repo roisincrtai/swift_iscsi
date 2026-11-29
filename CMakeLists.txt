@@ -89,7 +89,7 @@ endforeach()
 add_subdirectory(shared)
 
 # DriverKit extension (standalone target)
-add_subdirectory(driver)
+add_subdirectory(src/driver)
 
 # Target application (iSCSI server)
 # - macOS: SwiftUI app bundle (cmake -GXcode)
@@ -97,7 +97,7 @@ add_subdirectory(driver)
 add_subdirectory(target)
 
 # Initiator application (iSCSI client)
-add_subdirectory(initiator)
+add_subdirectory(src/initiator)
 
 # posix-istgt — reference iSCSI target (istgt), ported to standard POSIX.
 # Used only as an external oracle to verify our target and initiator;
@@ -106,5 +106,5 @@ add_subdirectory(initiator)
 # Disabled on Windows — the port is POSIX-only.
 option(ENABLE_POSIX_ISTGT "Build posix-istgt reference target (POSIX only)" ON)
 if(ENABLE_POSIX_ISTGT AND NOT WIN32)
-    add_subdirectory(posix-istgt)
+    add_subdirectory(src/tools/posix-istgt)
 endif()

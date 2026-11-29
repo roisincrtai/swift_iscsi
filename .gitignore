@@ -1,5 +1,6 @@
 *.o
 *.a
+references
 macos
 apple
 HPiSCSI.xcodeproj
