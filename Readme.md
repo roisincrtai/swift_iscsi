@@ -16,7 +16,7 @@ file-backed virtual disks over iSCSI.
   go driver → app on a shared submission ring, and completions go app →
   driver on a shared completion ring. The rings carry metadata only: each
   task's data buffer is mapped into the app, so payload is not copied.
-- **Target app** (`target/`): SwiftUI front end and a C++ iSCSI target.
+- **Target app** (`src/target/`): SwiftUI front end and a C++ iSCSI target.
 - **Shared code** (`src/shared/`): iSCSI PDUs and authentication, SCSI helpers,
   TCP, platform paths.
 - **`src/tools/posix-istgt/`**: a POSIX port of the istgt target, used as a
@@ -24,6 +24,10 @@ file-backed virtual disks over iSCSI.
 - **`src/tools/scsi-conformance/`**: SCSI command conformance tests (SPC,
   SBC, iSCSI residuals, queueing, task management) run through the
   initiator's iSCSI core against any target.
+- **`src/tools/iscsi-stress/`**: concurrency, robustness (malformed PDUs)
+  and stability (dropped connections) tests against a target.
+- **`src/tools/ui-tests/`**: UI corner-case tests that drive both apps in a
+  macvm guest.
 - **`src/submodules/macvm/`** (submodule): scriptable macOS guest VMs for
   testing the driver.
 - **`src/scripts/`**: packaging and test scripts; **`share/`**: icons and
@@ -64,20 +68,52 @@ cmake --preset macos -DCODE_SIGN_IDENTITY="<your signing identity>"
 
 ```sh
 build/bin/scsi-conformance --portal HOST[:PORT] --target IQN --write
+build/bin/iscsi-stress --portal HOST[:PORT] --target IQN --write
 ```
 
-`--write` overwrites part of the LUN. `--help` lists the login options
-(PDU and burst sizes, InitialR2T, ImmediateData, digests).
+`--write` overwrites part of the LUN. `--help` lists the options (login
+parameters, CHAP, sessions, duration). `src/tools/ui-tests/cetus-ui-tests.sh`
+describes its own setup.
 
 ## Install
 
-1. Open a `.dmg` from `build/dist/` and drag the app to `/Applications`.
-2. Initiator only: in the app, open **Virtual HBA**, click **Install Driver**,
-   and approve the driver extension in System Settings.
+### Released builds (Mac App Store, or signed and notarized)
 
-The driver extension needs the DriverKit entitlements listed in
-`src/driver/macos/CetusISCSIDext/CetusISCSIDext.entitlements`. macOS loads it only
-if your signing identity is provisioned for them, or on a development machine
-or VM set up for unsigned system extensions (see `src/submodules/macvm/`).
+No change to macOS security is needed: SIP stays on, and no developer mode.
+
+1. Install from the Mac App Store, or open the `.dmg` and drag the app to
+   `/Applications`. The initiator must run from `/Applications`: macOS
+   activates driver extensions only from there.
+2. Open **Cetus iSCSI Initiator**, select **Virtual HBA** and click
+   **Install Driver**.
+3. Approve the driver when macOS asks (an administrator password is needed):
+   - macOS 15 and later: **System Settings > General > Login Items &
+     Extensions > Driver Extensions**, turn on Cetus iSCSI VHBA Driver.
+   - macOS 14: **System Settings > Privacy & Security**, click **Allow**
+     next to the blocked system software message.
+4. Allow **Local Network** access when asked, so the app can reach targets
+   on your network.
+
+No restart is needed. To remove it, click **Uninstall Driver** in **Virtual
+HBA**, then delete the app.
+
+The target app needs no driver: install it the same way and allow Local
+Network access.
+
+### Development builds
+
+A build signed ad-hoc, or with a certificate that does not carry Apple's
+DriverKit entitlements for these bundle IDs
+(`src/driver/macos/CetusISCSIDext/CetusISCSIDext.entitlements`), installs the
+same way, but macOS refuses to load its driver unless system extension
+developer mode is on, which requires SIP to be disabled:
+
+```sh
+# from macOS Recovery: csrutil disable, then restart
+systemextensionsctl developer on
+```
+
+Do this on a test machine or in a virtual machine (`src/submodules/macvm/`),
+not on a Mac you rely on.
 
 See `license.txt` for the license.
