@@ -2748,6 +2748,32 @@ CetusISCSIDextVHBA::attachUserClient(CetusISCSIDextUserClient * client)
 
     uint32_t newCnt = ivars->refCnt.fetch_add(1, std::memory_order_relaxed) + 1;
     os_log(OS_LOG_DEFAULT, LOG_PREFIX "attachUserClient — refCnt=%u (synthetic clientId)", newCnt);
+
+    /*
+     * First consumer since the last one left: the shared rings still hold
+     * the previous connection's state.  Entries left in them belong to
+     * tasks that were already completed when that connection's targets
+     * were removed (drainPendingTasks), and a drainerRunning flag left at
+     * 1 by a consumer that stopped mid-drain would stop us from ever
+     * ringing the new consumer's doorbell.  Start both rings empty and
+     * idle.
+     */
+    if (newCnt == 1) {
+        CetusISCSIDextRingHeader *rings[2] = { ivars->submissionHdr, ivars->completionHdr };
+        for (CetusISCSIDextRingHeader *h : rings) {
+            if (!h) continue;
+            const uint32_t head = __atomic_load_n(&h->head, __ATOMIC_ACQUIRE);
+            const uint32_t tail = __atomic_load_n(&h->tail, __ATOMIC_ACQUIRE);
+            if (head != tail || __atomic_load_n(&h->drainerRunning, __ATOMIC_ACQUIRE) != 0) {
+                os_log(OS_LOG_DEFAULT, LOG_PREFIX "attachUserClient — resetting ring: %u stale entr%s, drainerRunning=%u",
+                       head - tail, (head - tail) == 1 ? "y" : "ies",
+                       __atomic_load_n(&h->drainerRunning, __ATOMIC_ACQUIRE));
+            }
+            __atomic_store_n(&h->tail, head, __ATOMIC_RELEASE);
+            __atomic_store_n(&h->drainerRunning, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&h->waitersWaiting, 0, __ATOMIC_RELEASE);
+        }
+    }
     return newCnt;
 }
 

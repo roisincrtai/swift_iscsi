@@ -1286,6 +1286,10 @@ final class MainWindowController: ObservableObject {
             appendLog(level: "INFO",
                 message: "DEXT HBA driver already loaded — iSCSI disks will appear as native macOS SCSI devices.")
             statusText = "DEXT HBA driver loaded"
+            // Ask for activation anyway: when this app bundles a newer driver
+            // (after an app update) macOS replaces the running one; when the
+            // versions match the request completes without changes.
+            dextLoader.installDext()
         } else {
             appendLog(level: "INFO", message: "DEXT not loaded yet, requesting installation...")
             isBusy = true
@@ -1357,7 +1361,7 @@ final class MainWindowController: ObservableObject {
                 guard let self else { return }
                 self.driverLoaded = true
                 self.uninstallInProgress = false
-                self.statusText = "DriverKit extension installed"
+                self.statusText = "DriverKit extension installed and up to date"
                 self.appendLog(level: "INFO", message: self.statusText)
                 self.isBusy = false
                 if self.refreshTimer == nil {
