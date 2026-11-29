@@ -241,6 +241,10 @@ public:
     // CRC32C
     static uint32_t computeCRC32C(const ByteArray& data);
     static uint32_t computeCRC32C(const uint8_t* data, size_t len);
+    // CRC32C of `data` followed by `tail` (e.g. a data segment held in a
+    // caller's buffer plus its padding), as one contiguous run.
+    static uint32_t computeCRC32C(const uint8_t* data, size_t len,
+                                  const uint8_t* tail, size_t tailLen);
     static bool validateCRC32C(const ByteArray& data, uint32_t crc);
 
     // Direct BHS access (for bridge layer)

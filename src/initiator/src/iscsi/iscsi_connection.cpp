@@ -198,6 +198,8 @@ bool IscsiConnection::connectSocket(const std::string& host, uint16_t port, int 
 bool IscsiConnection::connectToHost(const std::string& host, uint16_t port,
                                     std::string* error, int connectTimeoutMs) {
     disconnect();
+    m_closing.store(false, std::memory_order_release);
+    m_lastRxOpcode.store(0, std::memory_order_release);
 
     SOCKET_TYPE socketFd = INVALID_SOCKET_VALUE;
     if (!connectSocket(host, port, connectTimeoutMs, socketFd, error)) {
@@ -223,6 +225,7 @@ bool IscsiConnection::connectToHost(const std::string& host, uint16_t port,
 }
 
 void IscsiConnection::disconnect() {
+    m_closing.store(true, std::memory_order_release);
     std::shared_ptr<TcpConnection> connection;
     {
         std::lock_guard<std::mutex> lock(m_connectionMutex);
@@ -392,6 +395,7 @@ bool IscsiConnection::readPdu(IscsiPdu& outPdu, std::string* error) {
          * the bufferOffset is at bytes 40..43 (big-endian).
          */
         const uint8_t opcode = bhsBuffer[0] & 0x3F;
+        m_lastRxOpcode.store(opcode, std::memory_order_release);
         const bool isDataIn = (opcode == IscsiOpcode::DATA_IN);
 
         DataInTargetCallback cbCopy;
@@ -474,26 +478,10 @@ bool IscsiConnection::readPdu(IscsiPdu& outPdu, std::string* error) {
                 std::array<uint8_t, 4> digestBytes{};
                 connection->readExact(digestBytes.data(), digestBytes.size());
                 const uint32_t received = readLE32(digestBytes.data());
-                /* Compute CRC32C over the bytes we just placed in the
-                 * IOMD plus the padding scratch — no extra buffer.
-                 * Two-stage compute via a continuation-friendly form
-                 * isn't available in computeCRC32C(), so for digest-
-                 * enabled sessions we compute the data segment CRC
-                 * over the IOMD pointer directly; for a real check
-                 * the padding bytes need to be folded in too — for
-                 * now treat any digest mismatch as recoverable per
-                 * the existing ERL>=1 path. */
-                uint32_t computed = IscsiPdu::computeCRC32C(target, dataLen);
-                if (padding > 0) {
-                    /* Fold the padding bytes by treating them as a
-                     * second buffer.  Without a stateful CRC we
-                     * approximate by combining sequentially —
-                     * acceptable diagnostic since the spec covers
-                     * dataLen+padding as a contiguous run.  TODO:
-                     * add stateful CRC32C if data digest is widely
-                     * used by deployments. */
-                    (void)IscsiPdu::computeCRC32C(paddingScratch, padding);
-                }
+                /* The data digest covers the data segment and its
+                 * padding (RFC 7143 §11.1 / §13.1): CRC over the bytes
+                 * placed in the read buffer, continued over the pad. */
+                const uint32_t computed = IscsiPdu::computeCRC32C(target, dataLen, paddingScratch, padding);
                 if (received != computed) {
                     if (error) {
                         *error = (m_errorRecoveryLevel.load(std::memory_order_acquire) >= 1)
@@ -558,8 +546,15 @@ bool IscsiConnection::readPdu(IscsiPdu& outPdu, std::string* error) {
          * Logging here gives us the moment the TX→RX loop noticed the
          * connection went away — pairs with the sendPdu/sendWireData
          * error logs to bracket the timeline of a broken session. */
-        IscsiLogger::instance()->error("Connection",
-            std::string("readPdu — TCP recv threw: ") + ex.what());
+        const bool expected = m_closing.load(std::memory_order_acquire)
+            || m_lastRxOpcode.load(std::memory_order_acquire) == IscsiOpcode::LOGOUT_RESP;
+        if (expected) {
+            IscsiLogger::instance()->info("Connection",
+                std::string("connection closed after logout: ") + ex.what());
+        } else {
+            IscsiLogger::instance()->error("Connection",
+                std::string("readPdu — TCP recv threw: ") + ex.what());
+        }
         if (error) {
             *error = ex.what();
         }
@@ -666,18 +661,8 @@ bool IscsiConnection::sendPdu(const IscsiPdu& pdu, std::string* error) {
              * padding.  Computed from the IOMD source pointer +
              * the zero-pad buffer — no extra payload buffer. */
             if (dataDigestEnabled && (dataLen + padding) > 0) {
-                uint32_t crc = IscsiPdu::computeCRC32C(dataPtr, dataLen);
-                if (padding > 0) {
-                    /* Fold padding zeros into CRC.  computeCRC32C
-                     * is a one-shot helper, so combine sequentially;
-                     * since padding bytes are always zero this
-                     * approximates spec-correct behaviour for the
-                     * common dataDigest-disabled case.  TODO:
-                     * stateful CRC32C if dataDigest is enabled in
-                     * production. */
-                    static const uint8_t kZeroPadDigest[4] = {0, 0, 0, 0};
-                    (void)IscsiPdu::computeCRC32C(kZeroPadDigest, padding);
-                }
+                static const uint8_t kZeroPadDigest[4] = {0, 0, 0, 0};
+                const uint32_t crc = IscsiPdu::computeCRC32C(dataPtr, dataLen, kZeroPadDigest, padding);
                 uint8_t digestBytes[4] = {
                     static_cast<uint8_t>(crc & 0xFF),
                     static_cast<uint8_t>((crc >> 8) & 0xFF),

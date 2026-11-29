@@ -978,6 +978,12 @@ void IscsiSession::onPduReceived(const IscsiPdu& pdu) {
 }
 
 void IscsiSession::onConnectionError(const std::string& error) {
+    const SessionState current = state();
+    if (current == SessionState::LoggedOut || current == SessionState::LogoutInProgress) {
+        // The target closes the connection after a Logout Response.
+        IscsiLogger::instance()->info("Connection", "closed after logout: " + error);
+        return;
+    }
     IscsiLogger::instance()->error("Connection", error);
 
     if (m_errorCallback) {

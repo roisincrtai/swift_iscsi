@@ -606,6 +606,16 @@ uint32_t IscsiPdu::computeCRC32C(const uint8_t* data, size_t len) {
     return crc ^ 0xFFFFFFFFU;
 }
 
+uint32_t IscsiPdu::computeCRC32C(const uint8_t* data, size_t len,
+                                 const uint8_t* tail, size_t tailLen) {
+    uint32_t crc = 0xFFFFFFFFU;
+    crc = crc32c_compute(crc, data, len);
+    if (tailLen > 0) {
+        crc = crc32c_compute(crc, tail, tailLen);
+    }
+    return crc ^ 0xFFFFFFFFU;
+}
+
 bool IscsiPdu::validateCRC32C(const ByteArray& data, uint32_t crc) {
     return computeCRC32C(data) == crc;
 }

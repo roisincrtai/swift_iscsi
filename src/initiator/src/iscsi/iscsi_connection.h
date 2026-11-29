@@ -89,6 +89,10 @@ private:
     mutable std::mutex m_connectionMutex;
     std::atomic<bool> m_headerDigestEnabled;
     std::atomic<bool> m_dataDigestEnabled;
+    // A close that follows our disconnect() or the target's Logout Response
+    // is the normal end of a connection, not an error.
+    std::atomic<bool> m_closing{false};
+    std::atomic<uint8_t> m_lastRxOpcode{0};
     std::atomic<int> m_errorRecoveryLevel;
     mutable std::mutex m_sendMutex;
     /* Callback storage — guarded by m_connectionMutex.  Set once at
