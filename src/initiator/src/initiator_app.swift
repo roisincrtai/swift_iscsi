@@ -185,7 +185,7 @@ struct CetusISCSIInitiatorApp: App {
             ZStack {
                 MainWindowView()
                     .environmentObject(controller)
-                    .frame(minWidth: 1100, minHeight: 720)
+                    .frame(minWidth: 860, minHeight: 540)
                     .onAppear {
                         menuController.controller = controller
                         menuController.installMainMenu()
