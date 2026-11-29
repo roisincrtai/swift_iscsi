@@ -38,6 +38,7 @@ set(INITIATOR_SWIFT_SOURCES
     src/ui/mainwindow.swift
     src/ui/targetlistwidget.swift
     src/ui/discoverdialog.swift
+    src/ui/chap_keychain.swift
     src/ui/add_target_dialog.swift
     src/ui/settings_dialog.swift
     src/ui/settingsdialog.swift

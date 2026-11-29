@@ -820,6 +820,7 @@ final class MainWindowController: ObservableObject {
         let port = UInt16(discoveryPortText) ?? 3260
         isBusy = true
         statusText = "Discovering targets at \(host):\(port)..."
+        let previouslyKnown = Set(discoveredTargets.map(\.targetName))
         appendLog(level: "INFO", message: statusText)
 
         let chapOn = chapEnabled
@@ -861,6 +862,19 @@ final class MainWindowController: ObservableObject {
             DispatchQueue.main.async {
                 self.isBusy = false
                 if success {
+                    // The credentials given for discovery are the ones to log
+                    // in to the targets it found; keep them per target.
+                    if chapOn {
+                        let creds = ChapCredentials(username: chapUser, secret: chapPass,
+                                                    mutualEnabled: mutualOn,
+                                                    mutualUsername: mutualUser,
+                                                    mutualSecret: mutualPass)
+                        // Targets this discovery found: new ones, or ones at this portal.
+                        for t in discovered where t.portalAddress == host
+                            || !previouslyKnown.contains(t.targetName) {
+                            ChapKeychain.save(creds, for: t.targetName)
+                        }
+                    }
                     self.discoveredTargets = discovered
                     self.selectedTreeItem = .discoveredTargets
                     self.statusText = "Discovery complete: \(discovered.count) target(s)"
@@ -914,12 +928,14 @@ final class MainWindowController: ObservableObject {
         statusText = "Connecting to \(target.targetName)..."
         appendLog(level: "INFO", message: statusText)
 
-        let chapOn = chapEnabled
-        let chapUser = chapUsername
-        let chapPass = chapSecret
-        let mutualOn = mutualChapEnabled
-        let mutualUser = mutualChapUsername
-        let mutualPass = mutualChapSecret
+        // Credentials saved for this target win; otherwise those last entered.
+        let stored = ChapKeychain.load(for: target.targetName)
+        let chapOn = stored != nil || chapEnabled
+        let chapUser = stored?.username ?? chapUsername
+        let chapPass = stored?.secret ?? chapSecret
+        let mutualOn = stored?.mutualEnabled ?? mutualChapEnabled
+        let mutualUser = stored?.mutualUsername ?? mutualChapUsername
+        let mutualPass = stored?.mutualSecret ?? mutualChapSecret
 
         runtimeQueue.async { [weak self] in
             guard let self else { return }
@@ -1024,7 +1040,19 @@ final class MainWindowController: ObservableObject {
             DispatchQueue.main.async {
                 self.updateThroughputPlots(with: sessions)
                 self.sessions = sessions
+                self.updateStatusForSessionChanges()
             }
+        }
+    }
+
+    /// Keeps the status bar honest when a session drops on its own
+    /// (target restart, network loss) rather than through Disconnect.
+    private func updateStatusForSessionChanges() {
+        guard statusText.hasPrefix("Connected to "), !isBusy else { return }
+        let name = String(statusText.dropFirst("Connected to ".count))
+        let stillConnected = connectedSessions.contains { $0.targetName == name }
+        if !stillConnected {
+            statusText = "Session to \(name) ended"
         }
     }
 
@@ -1147,9 +1175,15 @@ final class MainWindowController: ObservableObject {
         runtimeQueue.async { [weak self] in
             guard let self else { return }
 
+            let before = self.readDiscoveredTargetsUnsafe()
             let ok = cetusiscsi_initiator_clear_discovered_targets(self.runtime)
             let errorText = ok ? "" : self.readLastErrorUnsafe()
             let discovered = self.readDiscoveredTargetsUnsafe()
+            if ok {
+                for t in before where !discovered.contains(where: { $0.targetName == t.targetName }) {
+                    ChapKeychain.delete(for: t.targetName)
+                }
+            }
 
             DispatchQueue.main.async {
                 self.isBusy = false

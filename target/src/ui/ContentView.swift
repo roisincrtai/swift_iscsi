@@ -76,7 +76,6 @@ struct ContentView: View {
         }
         .sheet(isPresented: $viewModel.showCreateDiskSheet) {
             CreateDiskSheet()
-                .frame(minWidth: 520, minHeight: 580)
         }
         .sheet(isPresented: $viewModel.showCreateTargetSheet) {
             CreateTargetSheet()

@@ -262,7 +262,8 @@ struct CreateDiskSheet: View {
             }
             .padding(16)
         }
-        .frame(width: 520, height: 580)
+        // The form scrolls; keep the OK/Cancel row on screen on short displays.
+        .frame(width: 520, height: min(580, (NSScreen.main?.visibleFrame.height ?? 800) - 140))
         .onAppear { initializeDefaults() }
     }
 

@@ -21,8 +21,10 @@ struct SettingsDialogView: View {
                     Form {
                         LabeledContent("Initiator IQN") {
                             HStack {
-                                TextField("iqn.2026-03.com.example:initiator", text: $controller.initiatorIQN)
-                                    .frame(minWidth: 360)
+                                TextField("Initiator IQN", text: $controller.initiatorIQN,
+                                          prompt: Text("iqn.yyyy-mm.domain:name"))
+                                    .labelsHidden()
+                                    .frame(minWidth: 300)
 
                                 Button("Generate") {
                                     controller.initiatorIQN = generateInitiatorIQN()
@@ -244,7 +246,7 @@ struct SettingsDialogView: View {
         let month = calendar.component(.month, from: now)
         let monthText = String(format: "%02d", month)
         let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)
-        return "iqn.\(year)-\(monthText).com.example:initiator-\(suffix)"
+        return "iqn.\(year)-\(monthText).com.cetuslab:initiator-\(suffix)"
     }
 }
 

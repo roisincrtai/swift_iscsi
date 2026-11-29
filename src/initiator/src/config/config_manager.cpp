@@ -3,6 +3,7 @@
 #include "../../shared/iscsi/iscsi_logger.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <ctime>
 #include <cstdlib>
@@ -204,12 +205,23 @@ std::string ConfigManager::generateDefaultIQN() {
     localtime_r(&t, &tm);
 #endif
 
+    // RFC 3720 §3.2.6.3.1 / RFC 3722: "iqn.yyyy-mm.<reversed domain>:<name>",
+    // lowercase, with only letters, digits, '-', '.' and ':'.
+    std::string name;
+    for (const char* p = hostname; *p; ++p) {
+        const unsigned char c = static_cast<unsigned char>(*p);
+        if (std::isalnum(c)) name += static_cast<char>(std::tolower(c));
+        else if (c == '-' || c == '.') name += static_cast<char>(c);
+        else name += '-';
+    }
+    if (name.empty()) name = "host";
+
     std::ostringstream iqn;
     iqn << "iqn."
         << (tm.tm_year + 1900)
-        << '-' << (tm.tm_mon + 1)
+        << '-' << std::setw(2) << std::setfill('0') << (tm.tm_mon + 1)
         << ".com.cetuslab:"
-        << hostname;
+        << name;
     return iqn.str();
 }
 
