@@ -61,21 +61,28 @@ cmake --preset macos -DCODE_SIGN_IDENTITY="<your signing identity>"
 
 `-DCODE_SIGN_IDENTITY=-` forces ad-hoc signing.
 
-`src/submodules/macvm/` is not part of this build. Fetch it with
-`git submodule update --init` and see its own README.
+`run_build.sh` also builds Scriptable MacVM (`src/submodules/macvm/`, fetched
+with `git submodule update --init`) into `build/macvm/`; see its own README.
 
-## Distribute (Mac App Store)
+## Distribute
 
 ```sh
-src/scripts/macos/distribute.sh --initiator-profile I.provisionprofile \
-    --driver-profile D.provisionprofile --target-profile T.provisionprofile --build 1
+src/scripts/macos/distribute.sh swift-iscsi-target-notary swift-iscsi-initiator-notary swift-iscsi-vhba-notary
 ```
 
-Builds both apps, embeds the driver and the provisioning profiles, signs with
-your Apple Distribution identity, and writes a signed `.app` and installer
-`.pkg` per app to `build/appstore/` for Transporter or `xcrun altool`.
-`--check` only verifies that profiles, identities and entitlements match;
-`--help` lists the options.
+With no method it runs both:
+
+- **direct**: each app signed with Developer ID, notarized and stapled, as a
+  ZIP in `build/dist/direct/`. The three arguments are notarytool Keychain
+  profiles (`xcrun notarytool store-credentials`) for the target app, the
+  initiator app and the VHBA driver.
+- **appstore**: an installer package per app in `build/dist/app-connect/`,
+  validated when `CETUS_STORE_KEY_ID`, `CETUS_STORE_ISSUER_ID` and
+  `CETUS_STORE_KEY_PATH` are set.
+
+Signing is automatic through the account signed in to Xcode. `--method`,
+`--only target|initiator`, `--package-only` and `--validate-only` narrow a
+run; `--help` lists them and the environment variables.
 
 ## Test
 
