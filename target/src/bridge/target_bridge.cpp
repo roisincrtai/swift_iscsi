@@ -67,7 +67,7 @@ static const char* safe_cstr(const char* value, const char* fallback) {
 
 } // namespace
 
-extern "C" void* swiftiscsi_runtime_create(void) {
+extern "C" void* cetusiscsi_runtime_create(void) {
     try {
         return new TargetRuntime();
     } catch (...) {
@@ -75,7 +75,7 @@ extern "C" void* swiftiscsi_runtime_create(void) {
     }
 }
 
-extern "C" void swiftiscsi_runtime_destroy(void* handle) {
+extern "C" void cetusiscsi_runtime_destroy(void* handle) {
     if (handle == nullptr) {
         return;
     }
@@ -95,7 +95,7 @@ extern "C" void swiftiscsi_runtime_destroy(void* handle) {
     delete runtime;
 }
 
-extern "C" bool swiftiscsi_runtime_start_portal(void* handle, const char* address, uint16_t port) {
+extern "C" bool cetusiscsi_runtime_start_portal(void* handle, const char* address, uint16_t port) {
     if (handle == nullptr) {
         return false;
     }
@@ -130,7 +130,7 @@ extern "C" bool swiftiscsi_runtime_start_portal(void* handle, const char* addres
     return ok;
 }
 
-extern "C" void swiftiscsi_runtime_stop_portal(void* handle) {
+extern "C" void cetusiscsi_runtime_stop_portal(void* handle) {
     if (handle == nullptr) {
         return;
     }
@@ -162,7 +162,7 @@ extern "C" void swiftiscsi_runtime_stop_portal(void* handle) {
     }
 }
 
-extern "C" bool swiftiscsi_runtime_is_portal_running(void* handle) {
+extern "C" bool cetusiscsi_runtime_is_portal_running(void* handle) {
     if (handle == nullptr) {
         return false;
     }
@@ -172,7 +172,7 @@ extern "C" bool swiftiscsi_runtime_is_portal_running(void* handle) {
     return runtime->target && runtime->target->isPortalRunning();
 }
 
-extern "C" bool swiftiscsi_runtime_add_target(void* handle,
+extern "C" bool cetusiscsi_runtime_add_target(void* handle,
                                            const char* iqn,
                                            const char* alias,
                                            const char* listen_address,
@@ -257,7 +257,7 @@ extern "C" bool swiftiscsi_runtime_add_target(void* handle,
     return ok;
 }
 
-extern "C" bool swiftiscsi_runtime_remove_target(void* handle, const char* iqn) {
+extern "C" bool cetusiscsi_runtime_remove_target(void* handle, const char* iqn) {
     if (handle == nullptr || iqn == nullptr || iqn[0] == '\0') {
         return false;
     }
@@ -276,7 +276,7 @@ extern "C" bool swiftiscsi_runtime_remove_target(void* handle, const char* iqn) 
     return true;
 }
 
-extern "C" bool swiftiscsi_runtime_add_disk(void* handle,
+extern "C" bool cetusiscsi_runtime_add_disk(void* handle,
                                          const char* disk_id,
                                          int disk_type,
                                          const char* file_path,
@@ -352,7 +352,7 @@ extern "C" bool swiftiscsi_runtime_add_disk(void* handle,
     return ok;
 }
 
-extern "C" bool swiftiscsi_runtime_remove_disk(void* handle, const char* disk_id) {
+extern "C" bool cetusiscsi_runtime_remove_disk(void* handle, const char* disk_id) {
     if (handle == nullptr || disk_id == nullptr || disk_id[0] == '\0') return false;
 
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
@@ -366,7 +366,7 @@ extern "C" bool swiftiscsi_runtime_remove_disk(void* handle, const char* disk_id
     return ok;
 }
 
-extern "C" bool swiftiscsi_runtime_map_lun(void* handle,
+extern "C" bool cetusiscsi_runtime_map_lun(void* handle,
                                         const char* target_iqn,
                                         uint64_t lun_id,
                                         const char* disk_id,
@@ -403,7 +403,7 @@ extern "C" bool swiftiscsi_runtime_map_lun(void* handle,
     return ok;
 }
 
-extern "C" bool swiftiscsi_runtime_unmap_lun(void* handle,
+extern "C" bool cetusiscsi_runtime_unmap_lun(void* handle,
                                           const char* target_iqn,
                                           uint64_t lun_id) {
     if (handle == nullptr || target_iqn == nullptr) return false;
@@ -437,7 +437,7 @@ static void safe_strncpy(char* buf, int buf_len, const std::string& src) {
     buf[len] = '\0';
 }
 
-extern "C" void swiftiscsi_runtime_restore_config(void* handle) {
+extern "C" void cetusiscsi_runtime_restore_config(void* handle) {
     if (handle == nullptr) return;
 
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
@@ -529,14 +529,14 @@ extern "C" void swiftiscsi_runtime_restore_config(void* handle) {
     }
 }
 
-extern "C" int swiftiscsi_runtime_get_target_count(void* handle) {
+extern "C" int cetusiscsi_runtime_get_target_count(void* handle) {
     if (!handle) return 0;
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
     std::lock_guard<std::mutex> guard(runtime->lock);
     return static_cast<int>(runtime->configManager->targetConfigs().size());
 }
 
-extern "C" bool swiftiscsi_runtime_get_target_info(void* handle, int index,
+extern "C" bool cetusiscsi_runtime_get_target_info(void* handle, int index,
                                                 char* iqn_buf, int iqn_buf_len,
                                                 char* alias_buf, int alias_buf_len,
                                                 char* listen_addr_buf, int listen_addr_buf_len,
@@ -556,14 +556,14 @@ extern "C" bool swiftiscsi_runtime_get_target_info(void* handle, int index,
     return true;
 }
 
-extern "C" int swiftiscsi_runtime_get_disk_count(void* handle) {
+extern "C" int cetusiscsi_runtime_get_disk_count(void* handle) {
     if (!handle) return 0;
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
     std::lock_guard<std::mutex> guard(runtime->lock);
     return static_cast<int>(runtime->configManager->diskConfigs().size());
 }
 
-extern "C" bool swiftiscsi_runtime_get_disk_info(void* handle, int index,
+extern "C" bool cetusiscsi_runtime_get_disk_info(void* handle, int index,
                                               char* disk_id_buf, int disk_id_buf_len,
                                               int* disk_type,
                                               char* file_path_buf, int file_path_buf_len,
@@ -585,7 +585,7 @@ extern "C" bool swiftiscsi_runtime_get_disk_info(void* handle, int index,
     return true;
 }
 
-extern "C" int swiftiscsi_runtime_get_lun_count(void* handle, const char* target_iqn) {
+extern "C" int cetusiscsi_runtime_get_lun_count(void* handle, const char* target_iqn) {
     if (!handle || !target_iqn) return 0;
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
     std::lock_guard<std::mutex> guard(runtime->lock);
@@ -594,7 +594,7 @@ extern "C" int swiftiscsi_runtime_get_lun_count(void* handle, const char* target
     return static_cast<int>(pc->luns.size());
 }
 
-extern "C" bool swiftiscsi_runtime_get_lun_info(void* handle, const char* target_iqn, int index,
+extern "C" bool cetusiscsi_runtime_get_lun_info(void* handle, const char* target_iqn, int index,
                                              uint64_t* lun_id,
                                              char* disk_id_buf, int disk_id_buf_len,
                                              bool* read_only,
@@ -613,7 +613,7 @@ extern "C" bool swiftiscsi_runtime_get_lun_info(void* handle, const char* target
 }
 
 // I/O statistics — per-disk (from VirtualDiskStore atomic counters)
-extern "C" bool swiftiscsi_runtime_get_disk_stats(void* handle, const char* disk_id,
+extern "C" bool cetusiscsi_runtime_get_disk_stats(void* handle, const char* disk_id,
                                                uint64_t* bytes_read,
                                                uint64_t* bytes_written,
                                                uint64_t* read_ops,
@@ -629,7 +629,7 @@ extern "C" bool swiftiscsi_runtime_get_disk_stats(void* handle, const char* disk
 }
 
 // Session count for a specific target
-extern "C" int swiftiscsi_runtime_get_session_count(void* handle, const char* target_iqn) {
+extern "C" int cetusiscsi_runtime_get_session_count(void* handle, const char* target_iqn) {
     if (!handle || !target_iqn) return 0;
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
     if (!runtime->target) return 0;
@@ -637,7 +637,7 @@ extern "C" int swiftiscsi_runtime_get_session_count(void* handle, const char* ta
 }
 
 // Session info for a specific target (index-based iteration)
-extern "C" bool swiftiscsi_runtime_get_session_info(void* handle, const char* target_iqn, int index,
+extern "C" bool cetusiscsi_runtime_get_session_info(void* handle, const char* target_iqn, int index,
                                                  char* initiator_name_buf, int initiator_name_buf_len,
                                                  char* initiator_addr_buf, int initiator_addr_buf_len,
                                                  uint16_t* initiator_port,
@@ -711,14 +711,14 @@ extern "C" bool swiftiscsi_runtime_get_session_info(void* handle, const char* ta
 // publisher internally re-registers every remembered IQN under the new
 // settings.
 
-extern "C" bool swiftiscsi_runtime_get_bonjour_enabled(void* handle) {
+extern "C" bool cetusiscsi_runtime_get_bonjour_enabled(void* handle) {
     if (!handle) return false;
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
     std::lock_guard<std::mutex> guard(runtime->lock);
     return runtime->bonjourPublisher && runtime->bonjourPublisher->enabled();
 }
 
-extern "C" void swiftiscsi_runtime_set_bonjour_enabled(void* handle, bool enabled) {
+extern "C" void cetusiscsi_runtime_set_bonjour_enabled(void* handle, bool enabled) {
     if (!handle) return;
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
     std::lock_guard<std::mutex> guard(runtime->lock);
@@ -742,7 +742,7 @@ extern "C" void swiftiscsi_runtime_set_bonjour_enabled(void* handle, bool enable
     }
 }
 
-extern "C" bool swiftiscsi_runtime_get_bonjour_service_prefix(void* handle,
+extern "C" bool cetusiscsi_runtime_get_bonjour_service_prefix(void* handle,
                                                            char* buf, int buf_len) {
     if (!handle || !buf || buf_len <= 0) return false;
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
@@ -752,7 +752,7 @@ extern "C" bool swiftiscsi_runtime_get_bonjour_service_prefix(void* handle,
     return true;
 }
 
-extern "C" void swiftiscsi_runtime_set_bonjour_service_prefix(void* handle,
+extern "C" void cetusiscsi_runtime_set_bonjour_service_prefix(void* handle,
                                                            const char* prefix) {
     if (!handle || !prefix) return;
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
@@ -772,7 +772,7 @@ extern "C" void swiftiscsi_runtime_set_bonjour_service_prefix(void* handle,
     runtime->bonjourPublisher->setServicePrefix(prefix);
 }
 
-extern "C" int swiftiscsi_runtime_get_bonjour_active_count(void* handle) {
+extern "C" int cetusiscsi_runtime_get_bonjour_active_count(void* handle) {
     if (!handle) return 0;
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
     std::lock_guard<std::mutex> guard(runtime->lock);
@@ -780,7 +780,7 @@ extern "C" int swiftiscsi_runtime_get_bonjour_active_count(void* handle) {
     return static_cast<int>(runtime->bonjourPublisher->activeCount());
 }
 
-extern "C" void swiftiscsi_runtime_set_log_callback(void* handle, swiftiscsi_log_callback_t callback) {
+extern "C" void cetusiscsi_runtime_set_log_callback(void* handle, cetusiscsi_log_callback_t callback) {
     (void)handle;  // callback is registered on the global singleton logger
 
     if (callback == nullptr) {

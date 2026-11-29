@@ -40,7 +40,7 @@ TargetConfigManager::TargetConfigManager()
 {
     // Use platform helper for config path.
     // On macOS with sandbox ON, this automatically uses the app container.
-    // On macOS with sandbox OFF, uses ~/Documents/swiftiscsi/config.
+    // On macOS with sandbox OFF, uses ~/Documents/cetusiscsi/config.
     m_configPath = platform::getConfigFilePath();
 
     initDefaults();
@@ -238,7 +238,7 @@ std::string TargetConfigManager::generateDefaultTargetIQN()
 
     std::string result = "iqn.";
     result += yearMonth;
-    result += ".com.swiftiscsi:";
+    result += ".com.cetuslab:";
     result += uniqueName;
     return result;
 }

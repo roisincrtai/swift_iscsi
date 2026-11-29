@@ -42,7 +42,7 @@ struct Options {
     std::string host;
     uint16_t port = 3260;
     std::string target;
-    std::string initiator = "iqn.2026-11.io.github.swiftiscsi:conformance";
+    std::string initiator = "iqn.2026-11.com.cetuslab:conformance";
     uint64_t lun = 0;
     bool write = false;
     std::string only;

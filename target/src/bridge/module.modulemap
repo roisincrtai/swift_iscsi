@@ -1,4 +1,4 @@
-module SwiftISCSICxx {
+module CetusISCSICxx {
     // Target C++ classes
     header "../iscsi/iscsi_target.h"
     header "../iscsi/iscsi_target_session.h"

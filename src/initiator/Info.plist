@@ -5,17 +5,17 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Swift iSCSI Initiator</string>
+    <string>Cetus iSCSI Initiator</string>
     <key>CFBundleExecutable</key>
-    <string>Swift iSCSI Initiator</string>
+    <string>Cetus iSCSI Initiator</string>
     <key>CFBundleIconFile</key>
-    <string>swiftiscsi_initiator.icns</string>
+    <string>cetusiscsi_initiator.icns</string>
     <key>CFBundleIdentifier</key>
-    <string>com.swiftiscsi.initiator</string>
+    <string>com.cetuslab.cetusiscsi.initiator</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Swift iSCSI Initiator</string>
+    <string>Cetus iSCSI Initiator</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -27,7 +27,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>
-    <string>Copyright © 2026 Swift iSCSI. All rights reserved.</string>
+    <string>Copyright © 2026 Cetus iSCSI. All rights reserved.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 
@@ -41,6 +41,6 @@
         <string>_iscsi._tcp</string>
     </array>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Swift iSCSI Initiator discovers iSCSI targets advertised on your local network via Bonjour so you can connect without typing IP addresses by hand.</string>
+    <string>Cetus iSCSI Initiator discovers iSCSI targets advertised on your local network via Bonjour so you can connect without typing IP addresses by hand.</string>
 </dict>
 </plist>

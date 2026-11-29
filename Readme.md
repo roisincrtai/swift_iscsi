@@ -1,4 +1,4 @@
-# Swift iSCSI
+# Cetus iSCSI
 
 An iSCSI initiator and an iSCSI target for macOS. The initiator is a SwiftUI
 app with a C++ iSCSI core and a DriverKit driver extension that presents
@@ -9,7 +9,7 @@ file-backed virtual disks over iSCSI.
 
 - **Initiator app** (`src/initiator/`): SwiftUI front end and a C++ iSCSI core
   (discovery, login, sessions, PDUs over TCP).
-- **Driver extension** (`src/driver/macos/SwiftISCSIDext`): a virtual SCSI HBA
+- **Driver extension** (`src/driver/macos/CetusISCSIDext`): a virtual SCSI HBA
   (`IOUserSCSIParallelInterfaceController`). It speaks no iSCSI; it relays
   each SCSI task to the app.
 - **App ↔ driver**: the app opens the driver's user client. Task descriptors
@@ -76,7 +76,7 @@ build/bin/scsi-conformance --portal HOST[:PORT] --target IQN --write
    and approve the driver extension in System Settings.
 
 The driver extension needs the DriverKit entitlements listed in
-`src/driver/macos/SwiftISCSIDext/SwiftISCSIDext.entitlements`. macOS loads it only
+`src/driver/macos/CetusISCSIDext/CetusISCSIDext.entitlements`. macOS loads it only
 if your signing identity is provisioned for them, or on a development machine
 or VM set up for unsigned system extensions (see `src/submodules/macvm/`).
 

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-# Swift iSCSI Target Application
+# Cetus iSCSI Target Application
 # - macOS: Swift UI + C++ core (use cmake -GXcode)
 # - Linux/Windows: C++ headless server (use cmake -G "Unix Makefiles" or cmake -G "Visual Studio 17 2022")
 
@@ -70,7 +70,7 @@ set(TARGET_SWIFT_SOURCES
     src/bridge/SessionManager.swift
 
     # App entry + main layout (port of target_mainwindow)
-    src/ui/SwiftISCSITargetApp.swift
+    src/ui/CetusISCSITargetApp.swift
     src/ui/ContentView.swift
     src/ui/TargetViewModel.swift
 
@@ -112,7 +112,7 @@ set(TARGET_SWIFT_SOURCES
 
 if(APPLE)
     # App icon resource
-    set(APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/swiftiscsi_target.icns")
+    set(APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/cetusiscsi_target.icns")
     set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
     set(APP_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/../license.txt")
     set_source_files_properties(${APP_LICENSE} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
@@ -126,7 +126,7 @@ if(APPLE)
     )
 
     # macOS: App bundle with Swift UI + C++ core
-    add_executable(SwiftISCSI-Target MACOSX_BUNDLE
+    add_executable(CetusISCSI-Target MACOSX_BUNDLE
         ${TARGET_CPP_SOURCES}
         ${TARGET_SWIFT_SOURCES}
         ${APP_ICON}
@@ -134,7 +134,7 @@ if(APPLE)
     )
 else()
     # Linux/Windows: Headless C++ server (no Swift, no UI)
-    add_executable(SwiftISCSI-Target
+    add_executable(CetusISCSI-Target
         ${TARGET_CPP_SOURCES}
         # No Foundation outside Apple — target config save/load becomes a
         # no-op and TargetConfigManager always starts from in-memory defaults.
@@ -147,9 +147,9 @@ endif()
 # Compile settings
 # ============================================================================
 
-target_compile_features(SwiftISCSI-Target PRIVATE cxx_std_17)
+target_compile_features(CetusISCSI-Target PRIVATE cxx_std_17)
 
-target_include_directories(SwiftISCSI-Target PRIVATE
+target_include_directories(CetusISCSI-Target PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     src
     src/bonjour
@@ -164,7 +164,7 @@ target_include_directories(SwiftISCSI-Target PRIVATE
 )
 
 # Link against shared iSCSI library
-target_link_libraries(SwiftISCSI-Target PRIVATE iscsi_shared)
+target_link_libraries(CetusISCSI-Target PRIVATE iscsi_shared)
 
 # ============================================================================
 # Platform-specific settings
@@ -172,7 +172,7 @@ target_link_libraries(SwiftISCSI-Target PRIVATE iscsi_shared)
 
 if(APPLE)
     # macOS frameworks
-    target_link_libraries(SwiftISCSI-Target PUBLIC
+    target_link_libraries(CetusISCSI-Target PUBLIC
         "-framework Foundation"
         "-framework AppKit"
         "-framework SwiftUI"
@@ -181,21 +181,21 @@ if(APPLE)
     )
 
     # Suppress duplicate libc++ linker noise from mixed Swift/C++ link steps.
-    target_link_options(SwiftISCSI-Target PRIVATE "-Wl,-no_warn_duplicate_libraries")
+    target_link_options(CetusISCSI-Target PRIVATE "-Wl,-no_warn_duplicate_libraries")
 
     # Swift module name
-    set_target_properties(SwiftISCSI-Target PROPERTIES
-        Swift_MODULE_NAME SwiftISCSITarget
+    set_target_properties(CetusISCSI-Target PROPERTIES
+        Swift_MODULE_NAME CetusISCSITarget
     )
 
     # macOS app bundle + Swift/C++ interop
-    set_target_properties(SwiftISCSI-Target PROPERTIES
+    set_target_properties(CetusISCSI-Target PROPERTIES
         MACOSX_BUNDLE TRUE
-        MACOSX_FRAMEWORK_IDENTIFIER "com.swiftiscsi.target"
-        OUTPUT_NAME "Swift iSCSI Target"
-        MACOSX_BUNDLE_EXECUTABLE_NAME "Swift iSCSI Target"
-        MACOSX_BUNDLE_GUI_IDENTIFIER "com.swiftiscsi.target"
-        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.swiftiscsi.target"
+        MACOSX_FRAMEWORK_IDENTIFIER "com.cetuslab.cetusiscsi.target"
+        OUTPUT_NAME "Cetus iSCSI Target"
+        MACOSX_BUNDLE_EXECUTABLE_NAME "Cetus iSCSI Target"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.cetuslab.cetusiscsi.target"
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.cetuslab.cetusiscsi.target"
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
         XCODE_ATTRIBUTE_MACOSX_DEPLOYMENT_TARGET "14.0"
         XCODE_ATTRIBUTE_SWIFT_VERSION "5.9"
@@ -206,12 +206,12 @@ if(APPLE)
     )
 
     # Entitlements — sandbox OFF (matches Qt reference)
-    set_target_properties(SwiftISCSI-Target PROPERTIES
-        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/SwiftISCSI-Target.entitlements"
+    set_target_properties(CetusISCSI-Target PROPERTIES
+        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/CetusISCSI-Target.entitlements"
     )
 
     # Keep build/unsigned truly unsigned; deployment signing is handled by macdeploy.sh.
-    set_target_properties(SwiftISCSI-Target PROPERTIES
+    set_target_properties(CetusISCSI-Target PROPERTIES
         XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
         XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "NO"
         XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-"
@@ -220,15 +220,15 @@ if(APPLE)
 else()
     # Linux/Windows: pthreads
     find_package(Threads REQUIRED)
-    target_link_libraries(SwiftISCSI-Target PRIVATE Threads::Threads)
+    target_link_libraries(CetusISCSI-Target PRIVATE Threads::Threads)
 
     if(WIN32)
-        target_link_libraries(SwiftISCSI-Target PRIVATE ws2_32 wsock32)
+        target_link_libraries(CetusISCSI-Target PRIVATE ws2_32 wsock32)
     endif()
 endif()
 
 # Output location (set per-config for Xcode multi-config generator)
-set_target_properties(SwiftISCSI-Target PROPERTIES
+set_target_properties(CetusISCSI-Target PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${BUILD_OUTPUT_ROOT}/unsigned"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${BUILD_OUTPUT_ROOT}/unsigned"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${BUILD_OUTPUT_ROOT}/unsigned"
@@ -261,10 +261,10 @@ set_target_properties(SwiftISCSI-Target PROPERTIES
 
 if(APPLE)
     set(DEPLOY_DIR "${BUILD_OUTPUT_ROOT}/dist")
-    set(UNSIGNED_APP "${BUILD_OUTPUT_ROOT}/unsigned/Swift iSCSI Target.app")
-    set(UNSIGNED_BIN "${UNSIGNED_APP}/Contents/MacOS/Swift iSCSI Target")
-    set(SIGNED_APP "${DEPLOY_DIR}/Swift iSCSI Target.app")
-    set(DMG_OUTPUT "${DEPLOY_DIR}/Swift iSCSI Target-${PROJECT_VERSION}.dmg")
+    set(UNSIGNED_APP "${BUILD_OUTPUT_ROOT}/unsigned/Cetus iSCSI Target.app")
+    set(UNSIGNED_BIN "${UNSIGNED_APP}/Contents/MacOS/Cetus iSCSI Target")
+    set(SIGNED_APP "${DEPLOY_DIR}/Cetus iSCSI Target.app")
+    set(DMG_OUTPUT "${DEPLOY_DIR}/Cetus iSCSI Target-${PROJECT_VERSION}.dmg")
 
     set(MACDEPLOY_SCRIPT "${CMAKE_SOURCE_DIR}/src/scripts/macos/macdeploy.sh")
     set(STRIP_SIGNATURE_SCRIPT "${CMAKE_SOURCE_DIR}/src/scripts/macos/strip_signature.sh")
@@ -274,13 +274,13 @@ if(APPLE)
     # auto-detected or user-specified identity, and creates DMG.
     # Mirrors Qt macdeploy.sh deploy_app() flow.
     add_custom_target(sign
-        DEPENDS SwiftISCSI-Target
+        DEPENDS CetusISCSI-Target
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_APP}"
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_BIN}"
         COMMAND /bin/rm -rf "${UNSIGNED_APP}/Contents/_CodeSignature"
         COMMAND /bin/zsh "${MACDEPLOY_SCRIPT}"
             "${UNSIGNED_APP}" "${DEPLOY_DIR}" "${PROJECT_VERSION}" "${CODE_SIGN_IDENTITY}"
-        COMMENT "Signing Swift iSCSI Target.app → build/dist/"
+        COMMENT "Signing Cetus iSCSI Target.app → build/dist/"
     )
 
     # --- dmg target (alias — macdeploy.sh always creates DMG) ---
@@ -290,7 +290,7 @@ if(APPLE)
     add_custom_target(deploy DEPENDS dmg)
 
     # --- Auto-deploy: POST_BUILD runs sign + DMG after every build ---
-    add_custom_command(TARGET SwiftISCSI-Target POST_BUILD
+    add_custom_command(TARGET CetusISCSI-Target POST_BUILD
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_APP}"
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_BIN}"
         COMMAND /bin/rm -rf "${UNSIGNED_APP}/Contents/_CodeSignature"

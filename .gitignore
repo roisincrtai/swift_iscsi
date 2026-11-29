@@ -3,7 +3,6 @@
 references
 /macos
 /apple
-HPiSCSI.xcodeproj
 apple_dev
 apple_dev_profiles
 .DS_Store
@@ -33,8 +32,6 @@ DerivedData/
 *.ipa
 *.dSYM.zip
 *.dSYM
-initiator/src/driver/macos/HPiSCSIDext.xcodeproj/xcuserdata
-initiator/src/driver/macos/HPiSCSIDext.xcodeproj/project.xcworkspace/xcuserdata
 */xcuserdata/*
 example_virtual_hba/build
 

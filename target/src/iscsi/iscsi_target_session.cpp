@@ -1563,7 +1563,7 @@ void IscsiTargetSession::processScsiInquiry(const IscsiPdu& pdu, uint64_t lun) {
     DiskType dt = m_lunManager->lunDiskType(lun);
     uint8_t scsiDeviceType = 0x00;  // Default: direct access block device
     uint8_t rmb = 0x00;             // Not removable
-    std::string vendor = m_cfgVendorId.empty() ? "HPiSCSI" : m_cfgVendorId;
+    std::string vendor = m_cfgVendorId.empty() ? "CETUS" : m_cfgVendorId;
     std::string product = m_cfgProductId.empty() ? "iSCSI Device" : m_cfgProductId;
 
     switch (dt) {

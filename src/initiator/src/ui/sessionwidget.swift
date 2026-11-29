@@ -35,7 +35,7 @@ struct SessionListView: View {
                     Text(formatBytes(session.bytesWritten))
                         .frame(width: 110, alignment: .trailing)
                 }
-                .font(swiftiscsiUnifiedListFont)
+                .font(cetusiscsiUnifiedListFont)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     controller.selectedTreeItem = .session(id: session.id)
@@ -61,7 +61,7 @@ struct SessionWidgetView: View {
                             SessionFieldRow(key: "TSIH", value: String(format: "0x%04X", session.tsih))
                             SessionFieldRow(key: "Active Tasks", value: "\(session.activeTaskCount)")
                         }
-                        .font(swiftiscsiUnifiedListFont)
+                        .font(cetusiscsiUnifiedListFont)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
@@ -90,7 +90,7 @@ struct SessionWidgetView: View {
                             SessionFieldRow(key: "Bytes Written",
                                             value: formatBytes(session.bytesWritten))
                         }
-                        .font(swiftiscsiUnifiedListFont)
+                        .font(cetusiscsiUnifiedListFont)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
 

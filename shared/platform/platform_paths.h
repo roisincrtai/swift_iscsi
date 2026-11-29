@@ -1,6 +1,6 @@
 // platform_paths.h — Cross-platform path helpers
 // On macOS with sandbox ON, NSHomeDirectory() returns the container path
-// (e.g. ~/Library/Containers/com.swiftiscsi.target/Data), and this is automatic.
+// (e.g. ~/Library/Containers/com.cetuslab.cetusiscsi.target/Data), and this is automatic.
 // On macOS with sandbox OFF, it returns the real home directory.
 // On Linux, uses getpwuid(getuid())->pw_dir.
 // On Windows, uses USERPROFILE environment variable or SHGetKnownFolderPath.
@@ -21,19 +21,19 @@ std::string getHomeDirectory();
 /// Returns the application config directory.
 /// Creates the directory if it does not exist.
 /// Result:
-/// - macOS: <home>/Documents/swiftiscsi/config/
+/// - macOS: <home>/Documents/cetusiscsi/config/
 /// - Linux/Windows: platform-specific app config dir
 std::string getConfigDirectory();
 
 /// Returns the full path to the config file.
 /// Result:
-/// - macOS: <home>/Documents/swiftiscsi/config/iscsi_target.json
+/// - macOS: <home>/Documents/cetusiscsi/config/iscsi_target.json
 /// - Linux/Windows: platform-specific config file path
 std::string getConfigFilePath();
 
 /// Returns the default virtual disk directory.
 /// Result:
-/// - macOS: <home>/Documents/swiftiscsi/virtual_disk/
+/// - macOS: <home>/Documents/cetusiscsi/virtual_disk/
 /// - Linux/Windows: platform-specific default disk path
 std::string getDefaultDiskPath();
 

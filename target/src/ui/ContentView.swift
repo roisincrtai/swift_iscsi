@@ -519,7 +519,7 @@ struct ConfigurationPanelView: View {
                         // Empty TextField title strings.  When a
                         // TextField's title is non-empty, SwiftUI renders it as
                         // a prompt/placeholder ALONGSIDE the bound value, which
-                        // produces a duplicated "SwiftISCSI SwiftISCSI" /
+                        // produces a duplicated "CetusISCSI CetusISCSI" /
                         // "iSCSI Device iSCSI Device" rendering inside the
                         // already-labelled LabeledContent row.
                         LabeledContent("Vendor ID") {
@@ -628,7 +628,7 @@ struct ConfigurationPanelView: View {
                         }
 
                         // Live-count diagnostic — mirrors
-                        // swiftiscsi_runtime_get_bonjour_active_count().
+                        // cetusiscsi_runtime_get_bonjour_active_count().
                         // Not auto-refreshed here; the user can toggle
                         // off/on to force a refresh or visit the per-
                         // target Settings sheet for a live-updating view.

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-# Swift iSCSI Initiator Application
+# Cetus iSCSI Initiator Application
 # - macOS: SwiftUI app bundle + C++ core
 # - Linux/Windows: headless C++ entry point
 
@@ -68,12 +68,12 @@ if(APPLE)
         src/driver_loader/macos/DriverLoader.swift
     )
 
-    set(APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/swiftiscsi_initiator.icns")
+    set(APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/cetusiscsi_initiator.icns")
     set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
     set(APP_LICENSE "${CMAKE_SOURCE_DIR}/license.txt")
     set_source_files_properties(${APP_LICENSE} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
 
-    add_executable(SwiftISCSI-Initiator MACOSX_BUNDLE
+    add_executable(CetusISCSI-Initiator MACOSX_BUNDLE
         ${INITIATOR_CPP_SOURCES}
         ${INITIATOR_SWIFT_SOURCES}
         ${APP_ICON}
@@ -87,15 +87,15 @@ else()
         src/config/config_manager_json_stub.cpp
     )
 
-    add_executable(SwiftISCSI-Initiator
+    add_executable(CetusISCSI-Initiator
         ${INITIATOR_CPP_SOURCES}
         src/main_headless.cpp
     )
 endif()
 
-target_compile_features(SwiftISCSI-Initiator PRIVATE cxx_std_17)
+target_compile_features(CetusISCSI-Initiator PRIVATE cxx_std_17)
 
-target_include_directories(SwiftISCSI-Initiator PRIVATE
+target_include_directories(CetusISCSI-Initiator PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     src
     src/config
@@ -103,19 +103,19 @@ target_include_directories(SwiftISCSI-Initiator PRIVATE
     src/bridge
     src/bonjour
     src/driver_loader/macos
-    ${CMAKE_SOURCE_DIR}/src/driver/macos/SwiftISCSIDext
+    ${CMAKE_SOURCE_DIR}/src/driver/macos/CetusISCSIDext
     ${CMAKE_SOURCE_DIR}/shared
     ${CMAKE_SOURCE_DIR}/shared/iscsi
     ${CMAKE_SOURCE_DIR}/shared/net
 )
 
-target_link_libraries(SwiftISCSI-Initiator PRIVATE iscsi_shared)
+target_link_libraries(CetusISCSI-Initiator PRIVATE iscsi_shared)
 
 if(APPLE)
     # DriverKit DEXT must be built/staged before initiator deploy embeds it.
-    add_dependencies(SwiftISCSI-Initiator SwiftISCSIDext)
+    add_dependencies(CetusISCSI-Initiator CetusISCSIDext)
 
-    target_link_libraries(SwiftISCSI-Initiator PUBLIC
+    target_link_libraries(CetusISCSI-Initiator PUBLIC
         "-framework Foundation"
         "-framework AppKit"
         "-framework SwiftUI"
@@ -124,45 +124,45 @@ if(APPLE)
     )
 
     # Suppress duplicate libc++ linker noise from mixed Swift/C++ link steps.
-    target_link_options(SwiftISCSI-Initiator PRIVATE "-Wl,-no_warn_duplicate_libraries")
+    target_link_options(CetusISCSI-Initiator PRIVATE "-Wl,-no_warn_duplicate_libraries")
 
-    set_target_properties(SwiftISCSI-Initiator PROPERTIES
-        Swift_MODULE_NAME SwiftISCSIInitiator
+    set_target_properties(CetusISCSI-Initiator PROPERTIES
+        Swift_MODULE_NAME CetusISCSIInitiator
     )
 
-    set_target_properties(SwiftISCSI-Initiator PROPERTIES
+    set_target_properties(CetusISCSI-Initiator PROPERTIES
         MACOSX_BUNDLE TRUE
-        MACOSX_BUNDLE_ICON_FILE "swiftiscsi_initiator.icns"
-        MACOSX_FRAMEWORK_IDENTIFIER "com.swiftiscsi.initiator"
-        OUTPUT_NAME "Swift iSCSI Initiator"
-        MACOSX_BUNDLE_EXECUTABLE_NAME "Swift iSCSI Initiator"
-        MACOSX_BUNDLE_GUI_IDENTIFIER "com.swiftiscsi.initiator"
-        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.swiftiscsi.initiator"
+        MACOSX_BUNDLE_ICON_FILE "cetusiscsi_initiator.icns"
+        MACOSX_FRAMEWORK_IDENTIFIER "com.cetuslab.cetusiscsi.initiator"
+        OUTPUT_NAME "Cetus iSCSI Initiator"
+        MACOSX_BUNDLE_EXECUTABLE_NAME "Cetus iSCSI Initiator"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.cetuslab.cetusiscsi.initiator"
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.cetuslab.cetusiscsi.initiator"
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
         XCODE_ATTRIBUTE_MACOSX_DEPLOYMENT_TARGET "14.0"
         XCODE_ATTRIBUTE_SWIFT_VERSION "5.9"
         XCODE_ATTRIBUTE_CLANG_CXX_LANGUAGE_STANDARD "c++17"
         XCODE_ATTRIBUTE_SWIFT_OBJC_INTEROP_MODE "objcxx"
         XCODE_ATTRIBUTE_OTHER_SWIFT_FLAGS "-cxx-interoperability-mode=default -Xcc -fmodule-map-file=${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/module.modulemap -Xcc -fmodule-map-file=${CMAKE_SOURCE_DIR}/shared/module.modulemap"
-        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/SwiftISCSI-Initiator.entitlements"
+        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/CetusISCSI-Initiator.entitlements"
     )
 
     # Keep build/unsigned truly unsigned; deployment signing is handled by macdeploy.sh.
-    set_target_properties(SwiftISCSI-Initiator PROPERTIES
+    set_target_properties(CetusISCSI-Initiator PROPERTIES
         XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
         XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "NO"
         XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-"
     )
 else()
     find_package(Threads REQUIRED)
-    target_link_libraries(SwiftISCSI-Initiator PRIVATE Threads::Threads)
+    target_link_libraries(CetusISCSI-Initiator PRIVATE Threads::Threads)
 
     if(WIN32)
-        target_link_libraries(SwiftISCSI-Initiator PRIVATE ws2_32 wsock32)
+        target_link_libraries(CetusISCSI-Initiator PRIVATE ws2_32 wsock32)
     endif()
 endif()
 
-set_target_properties(SwiftISCSI-Initiator PROPERTIES
+set_target_properties(CetusISCSI-Initiator PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${BUILD_OUTPUT_ROOT}/unsigned"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${BUILD_OUTPUT_ROOT}/unsigned"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${BUILD_OUTPUT_ROOT}/unsigned"
@@ -170,26 +170,26 @@ set_target_properties(SwiftISCSI-Initiator PROPERTIES
 
 if(APPLE)
     set(DEPLOY_DIR "${BUILD_OUTPUT_ROOT}/dist")
-    set(UNSIGNED_APP "${BUILD_OUTPUT_ROOT}/unsigned/Swift iSCSI Initiator.app")
-    set(UNSIGNED_BIN "${UNSIGNED_APP}/Contents/MacOS/Swift iSCSI Initiator")
+    set(UNSIGNED_APP "${BUILD_OUTPUT_ROOT}/unsigned/Cetus iSCSI Initiator.app")
+    set(UNSIGNED_BIN "${UNSIGNED_APP}/Contents/MacOS/Cetus iSCSI Initiator")
     set(MACDEPLOY_SCRIPT "${CMAKE_SOURCE_DIR}/src/scripts/macos/macdeploy.sh")
     set(STRIP_SIGNATURE_SCRIPT "${CMAKE_SOURCE_DIR}/src/scripts/macos/strip_signature.sh")
 
     # Sign + bundle initiator into build/dist (build/unsigned remains unsigned).
     add_custom_target(sign-initiator
-        DEPENDS SwiftISCSI-Initiator
+        DEPENDS CetusISCSI-Initiator
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_APP}"
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_BIN}"
         COMMAND /bin/rm -rf "${UNSIGNED_APP}/Contents/_CodeSignature"
         COMMAND /bin/zsh "${MACDEPLOY_SCRIPT}"
             "${UNSIGNED_APP}" "${DEPLOY_DIR}" "${PROJECT_VERSION}" "${CODE_SIGN_IDENTITY}"
-        COMMENT "Signing Swift iSCSI Initiator.app -> build/dist/"
+        COMMENT "Signing Cetus iSCSI Initiator.app -> build/dist/"
     )
 
     add_custom_target(deploy-initiator DEPENDS sign-initiator)
 
     # Auto-deploy: copy unsigned app from build/unsigned to build/dist, then sign/package there.
-    add_custom_command(TARGET SwiftISCSI-Initiator POST_BUILD
+    add_custom_command(TARGET CetusISCSI-Initiator POST_BUILD
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_APP}"
         COMMAND /bin/zsh "${STRIP_SIGNATURE_SCRIPT}" "${UNSIGNED_BIN}"
         COMMAND /bin/rm -rf "${UNSIGNED_APP}/Contents/_CodeSignature"

@@ -7,12 +7,12 @@
 extern "C" {
 #endif
 
-void* swiftiscsi_initiator_runtime_create(void);
-void swiftiscsi_initiator_runtime_destroy(void* handle);
+void* cetusiscsi_initiator_runtime_create(void);
+void cetusiscsi_initiator_runtime_destroy(void* handle);
 
-bool swiftiscsi_initiator_set_initiator_name(void* handle, const char* iqn);
-bool swiftiscsi_initiator_get_initiator_name(void* handle, char* iqn_buf, int iqn_buf_len);
-bool swiftiscsi_initiator_get_settings(void* handle,
+bool cetusiscsi_initiator_set_initiator_name(void* handle, const char* iqn);
+bool cetusiscsi_initiator_get_initiator_name(void* handle, char* iqn_buf, int iqn_buf_len);
+bool cetusiscsi_initiator_get_settings(void* handle,
                                     char* iqn_buf,
                                     int iqn_buf_len,
                                     uint32_t* max_recv_data_segment_length,
@@ -27,7 +27,7 @@ bool swiftiscsi_initiator_get_settings(void* handle,
                                     bool* initial_r2t,
                                     int* max_retries,
                                     int* retry_interval);
-bool swiftiscsi_initiator_set_settings(void* handle,
+bool cetusiscsi_initiator_set_settings(void* handle,
                                     const char* iqn,
                                     uint32_t max_recv_data_segment_length,
                                     uint32_t max_burst_length,
@@ -42,7 +42,7 @@ bool swiftiscsi_initiator_set_settings(void* handle,
                                     int max_retries,
                                     int retry_interval);
 
-bool swiftiscsi_initiator_discover_targets(void* handle,
+bool cetusiscsi_initiator_discover_targets(void* handle,
                                         const char* host,
                                         uint16_t port,
                                         int timeout_ms,
@@ -53,8 +53,8 @@ bool swiftiscsi_initiator_discover_targets(void* handle,
                                         const char* mutual_chap_username,
                                         const char* mutual_chap_secret);
 
-int swiftiscsi_initiator_get_discovered_target_count(void* handle);
-bool swiftiscsi_initiator_get_discovered_target_info(void* handle,
+int cetusiscsi_initiator_get_discovered_target_count(void* handle);
+bool cetusiscsi_initiator_get_discovered_target_info(void* handle,
                                                   int index,
                                                   char* target_name_buf,
                                                   int target_name_buf_len,
@@ -64,7 +64,7 @@ bool swiftiscsi_initiator_get_discovered_target_info(void* handle,
                                                   char* portal_group_buf,
                                                   int portal_group_buf_len);
 
-bool swiftiscsi_initiator_connect_target(void* handle,
+bool cetusiscsi_initiator_connect_target(void* handle,
                                       const char* target_name,
                                       const char* portal_address,
                                       uint16_t portal_port,
@@ -76,12 +76,12 @@ bool swiftiscsi_initiator_connect_target(void* handle,
                                       const char* mutual_chap_username,
                                       const char* mutual_chap_secret);
 
-bool swiftiscsi_initiator_disconnect_target(void* handle, const char* target_name);
-bool swiftiscsi_initiator_cleanup_for_driver_uninstall(void* handle);
-bool swiftiscsi_initiator_clear_discovered_targets(void* handle);
+bool cetusiscsi_initiator_disconnect_target(void* handle, const char* target_name);
+bool cetusiscsi_initiator_cleanup_for_driver_uninstall(void* handle);
+bool cetusiscsi_initiator_clear_discovered_targets(void* handle);
 
-int swiftiscsi_initiator_get_session_count(void* handle);
-bool swiftiscsi_initiator_get_session_info(void* handle,
+int cetusiscsi_initiator_get_session_count(void* handle);
+bool cetusiscsi_initiator_get_session_info(void* handle,
                                         int index,
                                         char* target_name_buf,
                                         int target_name_buf_len,
@@ -99,13 +99,13 @@ bool swiftiscsi_initiator_get_session_info(void* handle,
                                         uint64_t* read_ops,
                                         uint64_t* write_ops);
 
-bool swiftiscsi_initiator_get_last_error(void* handle, char* error_buf, int error_buf_len);
+bool cetusiscsi_initiator_get_last_error(void* handle, char* error_buf, int error_buf_len);
 
 /*
  * DEXT statistics (macOS-only) — single read-only snapshot of the
  * entire VHBA stats block.  Internally calls
- * DextBridge::getVhbaStats() through the kSwiftISCSIDextGetVhbaStats
- * selector and unpacks the SwiftISCSIDextVhbaStatsSnapshot into individual
+ * DextBridge::getVhbaStats() through the kCetusISCSIDextGetVhbaStats
+ * selector and unpacks the CetusISCSIDextVhbaStatsSnapshot into individual
  * scalar outputs for Swift consumption (the project uses @_silgen_name
  * symbol binding, no module map / bridging header for the snapshot
  * struct).  All counters are atomic loads on the DEXT side, so reads
@@ -114,7 +114,7 @@ bool swiftiscsi_initiator_get_last_error(void* handle, char* error_buf, int erro
  * Returns true on success (outputs zeroed if no DEXT bridge is
  * connected — UI shows "—" placeholders).
  */
-bool swiftiscsi_initiator_get_vhba_stats(void* handle,
+bool cetusiscsi_initiator_get_vhba_stats(void* handle,
                                        /* identity / capacity */
                                        uint32_t* out_version,
                                        uint32_t* out_submission_capacity,
@@ -148,12 +148,12 @@ bool swiftiscsi_initiator_get_vhba_stats(void* handle,
 // category: e.g. "PDU", "Login", "SCSI", "Connection", "Session"
 // direction: "TX", "RX", or "" for internal events
 // message: the log message
-typedef void (*swiftiscsi_initiator_log_callback_t)(const char* level,
+typedef void (*cetusiscsi_initiator_log_callback_t)(const char* level,
                                                   const char* category,
                                                   const char* direction,
                                                   const char* message);
 
-void swiftiscsi_initiator_set_log_callback(void* handle, swiftiscsi_initiator_log_callback_t callback);
+void cetusiscsi_initiator_set_log_callback(void* handle, cetusiscsi_initiator_log_callback_t callback);
 
 #ifdef __cplusplus
 }

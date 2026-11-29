@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-# SwiftISCSI — Cross-platform iSCSI Implementation
+# CetusISCSI — Cross-platform iSCSI Implementation
 #
 # Presets (recommended):
 #   cmake --preset default                # configure macOS (Xcode) — default
@@ -57,11 +57,11 @@ endif()
 
 # On macOS, enable Swift for SwiftUI layer
 if(APPLE)
-    project(SwiftISCSI VERSION 0.3.0 LANGUAGES C CXX Swift)
+    project(CetusISCSI VERSION 0.3.0 LANGUAGES C CXX Swift)
     set(CMAKE_Swift_LANGUAGE_VERSION 5.9)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment target")
 else()
-    project(SwiftISCSI VERSION 0.3.0 LANGUAGES C CXX)
+    project(CetusISCSI VERSION 0.3.0 LANGUAGES C CXX)
 endif()
 
 set(CMAKE_CXX_STANDARD 17)

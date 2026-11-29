@@ -1,31 +1,31 @@
 import Foundation
 
-private let swiftiscsiProtocolLogTimeFormatter: DateFormatter = {
+private let cetusiscsiProtocolLogTimeFormatter: DateFormatter = {
     let formatter = DateFormatter()
     formatter.dateFormat = "HH:mm:ss"
     return formatter
 }()
 
-private let swiftiscsiProtocolLogTimeWithMillisecondsFormatter: DateFormatter = {
+private let cetusiscsiProtocolLogTimeWithMillisecondsFormatter: DateFormatter = {
     let formatter = DateFormatter()
     formatter.dateFormat = "HH:mm:ss.SSS"
     return formatter
 }()
 
-private let swiftiscsiExportLogTimestampFormatter: DateFormatter = {
+private let cetusiscsiExportLogTimestampFormatter: DateFormatter = {
     let formatter = DateFormatter()
     formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
     return formatter
 }()
 
-func swiftiscsiFormatProtocolLogTime(_ date: Date) -> String {
-    swiftiscsiProtocolLogTimeFormatter.string(from: date)
+func cetusiscsiFormatProtocolLogTime(_ date: Date) -> String {
+    cetusiscsiProtocolLogTimeFormatter.string(from: date)
 }
 
-func swiftiscsiFormatProtocolLogTimeWithMilliseconds(_ date: Date) -> String {
-    swiftiscsiProtocolLogTimeWithMillisecondsFormatter.string(from: date)
+func cetusiscsiFormatProtocolLogTimeWithMilliseconds(_ date: Date) -> String {
+    cetusiscsiProtocolLogTimeWithMillisecondsFormatter.string(from: date)
 }
 
-func swiftiscsiFormatExportLogTimestamp(_ date: Date) -> String {
-    swiftiscsiExportLogTimestampFormatter.string(from: date)
+func cetusiscsiFormatExportLogTimestamp(_ date: Date) -> String {
+    cetusiscsiExportLogTimestampFormatter.string(from: date)
 }

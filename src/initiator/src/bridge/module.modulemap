@@ -1,4 +1,4 @@
-module SwiftISCSIInitiatorCxx {
+module CetusISCSIInitiatorCxx {
     header "../config/config_manager.h"
     header "../iscsi/iscsi_connection.h"
     header "../iscsi/iscsi_session.h"

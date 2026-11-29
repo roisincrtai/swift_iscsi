@@ -1,5 +1,5 @@
 /*
- * SwiftISCSIDextInternal.h
+ * CetusISCSIDextInternal.h
  *
  * DEXT-internal types — NOT shared with the bridge.  Holds C++ /
  * DriverKit types (std::atomic, IOLock*, std::unordered_map,
@@ -12,9 +12,9 @@
  *   State machine  (single atomic per object; no separate "active"/"toRelease" bools)
  *   ─────────────────────────────────────────────────────────────────────
  *
- *     SwiftISCSIDextVHBAState     :  Stopped → Started → Draining → Stopped
- *     SwiftISCSIDextTargetState   :  Stopped → Started → Draining → Stopped
- *     SwiftISCSIDextUCState       :  Stopped → Started → Draining → Stopped
+ *     CetusISCSIDextVHBAState     :  Stopped → Started → Draining → Stopped
+ *     CetusISCSIDextTargetState   :  Stopped → Started → Draining → Stopped
+ *     CetusISCSIDextUCState       :  Stopped → Started → Draining → Stopped
  *
  *   ─────────────────────────────────────────────────────────────────────
  *   Concurrency rules
@@ -41,14 +41,14 @@
  *   Ownership chain
  *   ─────────────────────────────────────────────────────────────────────
  *
- *     One UserClient ←→ one SwiftISCSIDextTarget.  The target is OWNED by
+ *     One UserClient ←→ one CetusISCSIDextTarget.  The target is OWNED by
  *     its UC: the UC's free() destroys the target.  No clients[] /
  *     targetToClient[] arrays in the VHBA — the VHBA holds a single
  *     "primary UC" pointer (set under hbaLock at first attachUserClient),
  *     and the UC reaches the VHBA via the singleton.
  *
  *     Target lookup by ID is done via the VHBA's targets[] array, which
- *     stores a SwiftISCSIDextTarget* (NOT a SwiftISCSIDextTargetInfo struct).
+ *     stores a CetusISCSIDextTarget* (NOT a CetusISCSIDextTargetInfo struct).
  *     Slot store/clear in userCreateTarget / userRemoveTarget is under
  *     the VHBA's hbaLock.  Concurrent SCSI submission paths
  *     (UserProcessParallelTask) acquire-and-retain (CAS-loop) under
@@ -82,7 +82,7 @@
  *         uint32_t cur = obj->refCnt.load(std::memory_order_acquire);
  *         while (true) {
  *             if (obj->state.load(std::memory_order_acquire)
- *                     != SwiftISCSIDextTargetState_Started) {
+ *                     != CetusISCSIDextTargetState_Started) {
  *                 return nullptr;        // not granted
  *             }
  *             if (obj->refCnt.compare_exchange_weak(
@@ -107,14 +107,14 @@
  *     This lets the DEXT recover targetId from a bare tag — used by
  *     completeTaskFromApp / CopyClientMemoryForType_Impl to find the
  *     owning target's pendingScsiCmds map without an ABI change to
- *     SwiftISCSIDextTaskCompletion.  Per-target counter is atomic so two
+ *     CetusISCSIDextTaskCompletion.  Per-target counter is atomic so two
  *     framework threads can submit concurrently without colliding.
  *     16M-task wraparound is far beyond per-target in-flight count
  *     (capped at framework's MaximumTaskCount).
  */
 
-#ifndef SWIFTISCSIDEXT_INTERNAL_H
-#define SWIFTISCSIDEXT_INTERNAL_H
+#ifndef CETUSISCSIDEXT_INTERNAL_H
+#define CETUSISCSIDEXT_INTERNAL_H
 
 #include <atomic>
 #include <memory>
@@ -125,31 +125,31 @@
 #include <DriverKit/IOMemoryDescriptor.h>
 #include <DriverKit/OSAction.h>
 
-#include "SwiftISCSIDextSharedTypes.h"
+#include "CetusISCSIDextSharedTypes.h"
 
-class SwiftISCSIDextUserClient;
-class SwiftISCSIDextVHBA;
+class CetusISCSIDextUserClient;
+class CetusISCSIDextVHBA;
 
 /* ------------------------------------------------------------------ */
 /*  State enums                                                        */
 /* ------------------------------------------------------------------ */
 
-enum SwiftISCSIDextVHBAState : uint32_t {
-    SwiftISCSIDextVHBAState_Stopped  = 0,
-    SwiftISCSIDextVHBAState_Started  = 1,
-    SwiftISCSIDextVHBAState_Draining = 2,
+enum CetusISCSIDextVHBAState : uint32_t {
+    CetusISCSIDextVHBAState_Stopped  = 0,
+    CetusISCSIDextVHBAState_Started  = 1,
+    CetusISCSIDextVHBAState_Draining = 2,
 };
 
-enum SwiftISCSIDextTargetState : uint32_t {
-    SwiftISCSIDextTargetState_Stopped  = 0,
-    SwiftISCSIDextTargetState_Started  = 1,
-    SwiftISCSIDextTargetState_Draining = 2,
+enum CetusISCSIDextTargetState : uint32_t {
+    CetusISCSIDextTargetState_Stopped  = 0,
+    CetusISCSIDextTargetState_Started  = 1,
+    CetusISCSIDextTargetState_Draining = 2,
 };
 
-enum SwiftISCSIDextUCState : uint32_t {
-    SwiftISCSIDextUCState_Stopped  = 0,
-    SwiftISCSIDextUCState_Started  = 1,
-    SwiftISCSIDextUCState_Draining = 2,
+enum CetusISCSIDextUCState : uint32_t {
+    CetusISCSIDextUCState_Stopped  = 0,
+    CetusISCSIDextUCState_Started  = 1,
+    CetusISCSIDextUCState_Draining = 2,
 };
 
 /* ------------------------------------------------------------------ */
@@ -204,7 +204,7 @@ enum SwiftISCSIDextUCState : uint32_t {
  *      queue — if we did this on workQueue itself we'd deadlock the
  *      head-of-line.  ParallelTaskCompletion is therefore
  *      DispatchAsync'd onto a separate interruptQueue.  See
- *      SwiftISCSIDextVHBA::completeParallelTaskAndRelease for the
+ *      CetusISCSIDextVHBA::completeParallelTaskAndRelease for the
  *      annotated rationale.
  *
  * Result: zero IOLocks, zero IORecursiveLocks, zero atomic-flag
@@ -242,57 +242,57 @@ private:
 /* ------------------------------------------------------------------ */
 
 /*
- * SwiftISCSIDEXTVHBAPendingSCSICmd — owned by SwiftISCSIDextTarget::pendingScsiCmds.
+ * CetusISCSIDEXTVHBAPendingSCSICmd — owned by CetusISCSIDextTarget::pendingScsiCmds.
  * The map stores std::unique_ptr<...> so erase() runs the dtor
  * automatically.  IOKit-refcounted members (OSAction, UC, IOMD) are
- * retained in the constructor and released by ~SwiftISCSIDEXTVHBAPendingSCSICmd
+ * retained in the constructor and released by ~CetusISCSIDEXTVHBAPendingSCSICmd
  * when unique_ptr destroys the cmd.
  */
-struct SwiftISCSIDEXTVHBAPendingSCSICmd {
+struct CetusISCSIDEXTVHBAPendingSCSICmd {
     uint32_t                    taskTag          = 0;        /* encoded (targetId<<24)|counter */
     uint32_t                    targetID         = 0;        /* decoded for fast access */
     uint64_t                    controllerTaskID = 0;
     uint64_t                    taggedTaskID     = 0;        /* kernel's task tag (ABORT TASK reference) */
     uint64_t                    lun              = 0;
     uint32_t                    transferLength   = 0;
-    uint8_t                     dataDirection    = kSwiftISCSIDextDataNone;
+    uint8_t                     dataDirection    = kCetusISCSIDextDataNone;
     OSAction                   *completionAction = nullptr;  /* retained */
-    SwiftISCSIDextUserClient      *uc               = nullptr;  /* retained */
+    CetusISCSIDextUserClient      *uc               = nullptr;  /* retained */
     IOBufferMemoryDescriptor   *dataBufDesc      = nullptr;  /* retained (nullable) */
     bool                        dataBufDescExported = false; /* bridge mapping currently live */
 
-    ~SwiftISCSIDEXTVHBAPendingSCSICmd();
+    ~CetusISCSIDEXTVHBAPendingSCSICmd();
 };
 
 /*
- * SwiftISCSIDEXTVHBAPendingMgmtCmd — owned by SwiftISCSIDextTarget::pendingMgmtCmds.
+ * CetusISCSIDEXTVHBAPendingMgmtCmd — owned by CetusISCSIDextTarget::pendingMgmtCmds.
  */
-struct SwiftISCSIDEXTVHBAPendingMgmtCmd {
+struct CetusISCSIDEXTVHBAPendingMgmtCmd {
     uint32_t                    mgmtTag          = 0;
     uint32_t                    targetID         = 0;
     uint64_t                    lun              = 0;
     uint8_t                     function         = 0;
     uint32_t                    refTaskTag       = 0;
     OSAction                   *completionAction = nullptr;  /* retained */
-    SwiftISCSIDextUserClient      *uc               = nullptr;  /* retained */
+    CetusISCSIDextUserClient      *uc               = nullptr;  /* retained */
 
-    ~SwiftISCSIDEXTVHBAPendingMgmtCmd();
+    ~CetusISCSIDEXTVHBAPendingMgmtCmd();
 };
 
-struct SwiftISCSIDextExportedSCSIMemory {
+struct CetusISCSIDextExportedSCSIMemory {
     IOBufferMemoryDescriptor *descriptor = nullptr;
-    uint8_t dataDirection = kSwiftISCSIDextDataNone;
+    uint8_t dataDirection = kCetusISCSIDextDataNone;
 };
 
 /* ------------------------------------------------------------------ */
-/*  Per-target state — the renamed SwiftISCSIDextTargetInfo               */
+/*  Per-target state — the renamed CetusISCSIDextTargetInfo               */
 /* ------------------------------------------------------------------ */
 
 /*
- * SwiftISCSIDextTarget — DEXT-internal per-target state.  Plain struct,
+ * CetusISCSIDextTarget — DEXT-internal per-target state.  Plain struct,
  * not OSObject; lifetime governed by explicit atomic refCnt + state.
  *
- * Allocation site: userCreateTarget (new SwiftISCSIDextTarget).  Stored
+ * Allocation site: userCreateTarget (new CetusISCSIDextTarget).  Stored
  * in VHBA::ivars->targets[targetId].  Released when:
  *   1. userRemoveTarget flips state Started → Draining,
  *   2. all in-flight references drop refCnt to 0,
@@ -314,10 +314,10 @@ struct SwiftISCSIDextExportedSCSIMemory {
  * targetLock is allocated once in the constructor and freed once in
  * the destructor.  It is NEVER torn down at state transitions.
  */
-struct SwiftISCSIDextTarget {
+struct CetusISCSIDextTarget {
     /* ----- Lifecycle (all atomic) ----- */
     std::atomic<uint32_t>  refCnt{0};
-    std::atomic<uint32_t>  state{SwiftISCSIDextTargetState_Stopped};
+    std::atomic<uint32_t>  state{CetusISCSIDextTargetState_Stopped};
     std::atomic<uint32_t>  nextTaskTag{1};   /* per-target counter; encoded with targetId on use */
 
     /* ----- No lock — all mutations are serialised on the VHBA's
@@ -328,37 +328,37 @@ struct SwiftISCSIDextTarget {
     uint32_t               targetId                                = 0;
 
     /* ----- INQUIRY metadata (set-once at create, read-only) ----- */
-    char                   vendorId[kSwiftISCSIDextVendorIdLength]   = {0};
-    char                   productId[kSwiftISCSIDextProductIdLength] = {0};
+    char                   vendorId[kCetusISCSIDextVendorIdLength]   = {0};
+    char                   productId[kCetusISCSIDextProductIdLength] = {0};
     uint64_t               capacityBlocks                          = 0;
     uint32_t               blockSize                               = 0;
     uint8_t                deviceType                              = 0;
     uint8_t                removable                               = 0;
     uint8_t                readOnly                                = 0;
-    char                   iqn[kSwiftISCSIDextMaxIQNLength]           = {0};
+    char                   iqn[kCetusISCSIDextMaxIQNLength]           = {0};
 
     /* ----- Per-target pending queues (mutated under targetLock) ----- */
-    std::unordered_map<uint32_t, std::unique_ptr<SwiftISCSIDEXTVHBAPendingSCSICmd>>  pendingScsiCmds;
-    std::unordered_map<uint32_t, std::unique_ptr<SwiftISCSIDEXTVHBAPendingMgmtCmd>>  pendingMgmtCmds;
+    std::unordered_map<uint32_t, std::unique_ptr<CetusISCSIDEXTVHBAPendingSCSICmd>>  pendingScsiCmds;
+    std::unordered_map<uint32_t, std::unique_ptr<CetusISCSIDEXTVHBAPendingMgmtCmd>>  pendingMgmtCmds;
     /*
      * Per-task descriptors exported through CopyClientMemoryForType and
      * retained after SCSI completion so IOConnectUnmapMemory64 can look up
      * the same IOMemoryDescriptor instance with kIOMapReference.  The map
      * owns one retain per entry and transfers it to the unmap lookup.
      */
-    std::unordered_map<uint32_t, SwiftISCSIDextExportedSCSIMemory> exportedScsiMemory;
+    std::unordered_map<uint32_t, CetusISCSIDextExportedSCSIMemory> exportedScsiMemory;
 
     /* ----- Owning UC (retained while target is Started/Draining) ----- */
-    SwiftISCSIDextUserClient *uc = nullptr;
+    CetusISCSIDextUserClient *uc = nullptr;
 
     /* Constructor: zero-initialises atomic counters and trivial fields.
      * Returns with state = Stopped.  No lock allocation needed. */
-    SwiftISCSIDextTarget();
+    CetusISCSIDextTarget();
     /* Destructor: clears pending maps (must be empty by contract). */
-    ~SwiftISCSIDextTarget();
+    ~CetusISCSIDextTarget();
 
-    SwiftISCSIDextTarget(const SwiftISCSIDextTarget &) = delete;
-    SwiftISCSIDextTarget &operator=(const SwiftISCSIDextTarget &) = delete;
+    CetusISCSIDextTarget(const CetusISCSIDextTarget &) = delete;
+    CetusISCSIDextTarget &operator=(const CetusISCSIDextTarget &) = delete;
 };
 
 /* ------------------------------------------------------------------ */
@@ -393,12 +393,12 @@ static inline uint32_t taskTagToTargetId(uint32_t tag) {
  * the owner can flip Started→Draining, observe refCnt==0, and free
  * the struct between our state read and our refCnt bump.
  */
-static inline SwiftISCSIDextTarget *targetTryRetain(SwiftISCSIDextTarget *t) {
+static inline CetusISCSIDextTarget *targetTryRetain(CetusISCSIDextTarget *t) {
     if (!t) return nullptr;
     uint32_t cur = t->refCnt.load(std::memory_order_acquire);
     while (true) {
         if (t->state.load(std::memory_order_acquire)
-                != SwiftISCSIDextTargetState_Started) {
+                != CetusISCSIDextTargetState_Started) {
             return nullptr;
         }
         /*
@@ -427,10 +427,10 @@ static inline SwiftISCSIDextTarget *targetTryRetain(SwiftISCSIDextTarget *t) {
  * returned value is 0, the LAST releaser is responsible for
  * destroying the target (set state=Stopped, delete t).
  */
-static inline uint32_t targetRelease(SwiftISCSIDextTarget *t) {
+static inline uint32_t targetRelease(CetusISCSIDextTarget *t) {
     /* fetch_sub returns the OLD value; new value = old - 1. */
     uint32_t old = t->refCnt.fetch_sub(1, std::memory_order_acq_rel);
     return old - 1;
 }
 
-#endif /* SWIFTISCSIDEXT_INTERNAL_H */
+#endif /* CETUSISCSIDEXT_INTERNAL_H */

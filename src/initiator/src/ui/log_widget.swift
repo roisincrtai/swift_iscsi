@@ -117,7 +117,7 @@ struct LogWidgetView: View {
     private func saveLog() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
-        panel.nameFieldStringValue = "swiftiscsi_initiator_log_\(ISO8601DateFormatter().string(from: Date())).txt"
+        panel.nameFieldStringValue = "cetusiscsi_initiator_log_\(ISO8601DateFormatter().string(from: Date())).txt"
         panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
 
         if panel.runModal() == .OK, let url = panel.url {
@@ -161,7 +161,7 @@ private struct InitiatorLogEntryView: View {
     }
 
     private var logText: Text {
-        var result = Text(swiftiscsiFormatProtocolLogTimeWithMilliseconds(entry.timestamp))
+        var result = Text(cetusiscsiFormatProtocolLogTimeWithMilliseconds(entry.timestamp))
             .foregroundColor(.secondary)
 
         result = result + Text(" [\(entry.level)]")

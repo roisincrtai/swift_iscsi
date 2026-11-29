@@ -7,7 +7,7 @@ import Foundation
  * and C++ iSCSI target classes via Swift-C++ interoperability.
  *
  * With C++ interop enabled, Swift can call C++ classes directly:
- *   import SwiftISCSICxx
+ *   import CetusISCSICxx
  *   let target = IscsiTarget()
  *   target.createSession(...)
  *
@@ -42,7 +42,7 @@ public struct SessionStats {
 /// Uses Swift-C++ interop to call C++ classes directly.
 public class SessionManager {
     // TODO: Replace with direct C++ interop calls:
-    //   import SwiftISCSICxx
+    //   import CetusISCSICxx
     //   private let target = IscsiTarget()
 
     private var sessions: [UInt64: SessionInfo] = [:]

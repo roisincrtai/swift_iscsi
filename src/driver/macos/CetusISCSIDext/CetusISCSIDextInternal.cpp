@@ -1,17 +1,17 @@
 /*
- * SwiftISCSIDextInternal.cpp
+ * CetusISCSIDextInternal.cpp
  *
- * Out-of-line definitions for the types declared in SwiftISCSIDextInternal.h.
+ * Out-of-line definitions for the types declared in CetusISCSIDextInternal.h.
  *
  * Why out-of-line:
- *   The dtors for SwiftISCSIDEXTVHBAPendingSCSICmd / SwiftISCSIDEXTVHBAPendingMgmtCmd
- *   call `release()` on the retained members `uc` (SwiftISCSIDextUserClient*),
+ *   The dtors for CetusISCSIDEXTVHBAPendingSCSICmd / CetusISCSIDEXTVHBAPendingMgmtCmd
+ *   call `release()` on the retained members `uc` (CetusISCSIDextUserClient*),
  *   `completionAction` (OSAction*), and `dataBufDesc` (IOBufferMemoryDescriptor*).
- *   SwiftISCSIDextUserClient is only forward-declared in SwiftISCSIDextInternal.h
- *   to avoid a circular include with SwiftISCSIDextUserClient.h, so the dtor
+ *   CetusISCSIDextUserClient is only forward-declared in CetusISCSIDextInternal.h
+ *   to avoid a circular include with CetusISCSIDextUserClient.h, so the dtor
  *   implementation lives here where the full UC type is visible.
  *
- *   Same reasoning for SwiftISCSIDextTarget::~SwiftISCSIDextTarget — the
+ *   Same reasoning for CetusISCSIDextTarget::~CetusISCSIDextTarget — the
  *   pending maps unique_ptr<>s store cmd structs whose dtors call into UC,
  *   and the target dtor frees targetLock.
  */
@@ -22,14 +22,14 @@
 #include <DriverKit/IOBufferMemoryDescriptor.h>
 #include <DriverKit/OSAction.h>
 
-#include "SwiftISCSIDextInternal.h"
-#include "SwiftISCSIDextUserClient.h"
+#include "CetusISCSIDextInternal.h"
+#include "CetusISCSIDextUserClient.h"
 
 /* ------------------------------------------------------------------ */
-/*  SwiftISCSIDEXTVHBAPendingSCSICmd dtor                                 */
+/*  CetusISCSIDEXTVHBAPendingSCSICmd dtor                                 */
 /* ------------------------------------------------------------------ */
 
-SwiftISCSIDEXTVHBAPendingSCSICmd::~SwiftISCSIDEXTVHBAPendingSCSICmd()
+CetusISCSIDEXTVHBAPendingSCSICmd::~CetusISCSIDEXTVHBAPendingSCSICmd()
 {
     if (completionAction) {
         completionAction->release();
@@ -46,10 +46,10 @@ SwiftISCSIDEXTVHBAPendingSCSICmd::~SwiftISCSIDEXTVHBAPendingSCSICmd()
 }
 
 /* ------------------------------------------------------------------ */
-/*  SwiftISCSIDEXTVHBAPendingMgmtCmd dtor                                 */
+/*  CetusISCSIDEXTVHBAPendingMgmtCmd dtor                                 */
 /* ------------------------------------------------------------------ */
 
-SwiftISCSIDEXTVHBAPendingMgmtCmd::~SwiftISCSIDEXTVHBAPendingMgmtCmd()
+CetusISCSIDEXTVHBAPendingMgmtCmd::~CetusISCSIDEXTVHBAPendingMgmtCmd()
 {
     if (completionAction) {
         completionAction->release();
@@ -62,21 +62,21 @@ SwiftISCSIDEXTVHBAPendingMgmtCmd::~SwiftISCSIDEXTVHBAPendingMgmtCmd()
 }
 
 /* ------------------------------------------------------------------ */
-/*  SwiftISCSIDextTarget ctor / dtor                                      */
+/*  CetusISCSIDextTarget ctor / dtor                                      */
 /* ------------------------------------------------------------------ */
 
 /*
- * SwiftISCSIDextTarget carries no per-target lock.  ALL pending-map mutations + state
+ * CetusISCSIDextTarget carries no per-target lock.  ALL pending-map mutations + state
  * transitions are serialised by the VHBA's work queue — see the
  * "No locks — single-work-queue serialisation" comment block in
- * SwiftISCSIDextInternal.h for the architectural rationale.
+ * CetusISCSIDextInternal.h for the architectural rationale.
  *
  * The constructor only zero-initialises atomic counters and trivial
  * fields.  No lock allocation, no failure path.
  */
-SwiftISCSIDextTarget::SwiftISCSIDextTarget()
+CetusISCSIDextTarget::CetusISCSIDextTarget()
     : refCnt(0)
-    , state(SwiftISCSIDextTargetState_Stopped)
+    , state(CetusISCSIDextTargetState_Stopped)
     , nextTaskTag(1)
     , targetId(0)
     , capacityBlocks(0)
@@ -104,11 +104,11 @@ SwiftISCSIDextTarget::SwiftISCSIDextTarget()
  * even cause undefined behaviour if the cmd dtors call into a UC
  * that's also being torn down).
  */
-SwiftISCSIDextTarget::~SwiftISCSIDextTarget()
+CetusISCSIDextTarget::~CetusISCSIDextTarget()
 {
     if (!pendingScsiCmds.empty() || !pendingMgmtCmds.empty()) {
         os_log(OS_LOG_DEFAULT,
-               "SwiftISCSIDextTarget::~ — CONTRACT VIOLATION: target %u being "
+               "CetusISCSIDextTarget::~ — CONTRACT VIOLATION: target %u being "
                "destroyed with non-empty pending maps (scsi=%zu mgmt=%zu); "
                "drain path was skipped or buggy. unique_ptr dtors will run "
                "and recover memory but completions for these tags are LOST.",
@@ -121,7 +121,7 @@ SwiftISCSIDextTarget::~SwiftISCSIDextTarget()
     }
     if (!exportedScsiMemory.empty()) {
         os_log(OS_LOG_DEFAULT,
-               "SwiftISCSIDextTarget::~ — target %u releasing %zu exported "
+               "CetusISCSIDextTarget::~ — target %u releasing %zu exported "
                "SCSI memory descriptors left after client disconnect",
                targetId,
                exportedScsiMemory.size());
@@ -133,6 +133,6 @@ SwiftISCSIDextTarget::~SwiftISCSIDextTarget()
         exportedScsiMemory.clear();
     }
     /* No targetLock to free — the single-work-queue refactor removed
-     * all DEXT-internal locks.  See SwiftISCSIDextInternal.h "No locks
+     * all DEXT-internal locks.  See CetusISCSIDextInternal.h "No locks
      * — single-work-queue serialisation" comment block. */
 }

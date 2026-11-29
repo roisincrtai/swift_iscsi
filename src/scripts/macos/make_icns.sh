@@ -1,8 +1,8 @@
 #!/bin/zsh
 # Generate macOS .icns files.
 # Default (no args): generates both app icons:
-#   - initiator/resources/swiftiscsi_initiator.icns from icon/initiator.png
-#   - target/resources/swiftiscsi_target.icns from icon/target.png
+#   - initiator/resources/cetusiscsi_initiator.icns from icon/initiator.png
+#   - target/resources/cetusiscsi_target.icns from icon/target.png
 #
 # Optional:
 #   ./scripts/macos/make_icns.sh icon/initiator.png
@@ -66,10 +66,10 @@ for src in "${sources[@]}"; do
 
     case "$base" in
         initiator.png)
-            build_one "$src" "share/icon/swiftiscsi_initiator.iconset" "src/initiator/resources/swiftiscsi_initiator.icns"
+            build_one "$src" "share/icon/cetusiscsi_initiator.iconset" "src/initiator/resources/cetusiscsi_initiator.icns"
             ;;
         target.png)
-            build_one "$src" "share/icon/swiftiscsi_target.iconset" "target/resources/swiftiscsi_target.icns"
+            build_one "$src" "share/icon/cetusiscsi_target.iconset" "target/resources/cetusiscsi_target.icns"
             ;;
         *)
             echo "Error: unsupported icon source '$src'. Use share/icon/initiator.png and/or share/icon/target.png."

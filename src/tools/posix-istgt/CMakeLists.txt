@@ -1,6 +1,6 @@
 # posix-istgt/CMakeLists.txt
 #
-# Reference iSCSI target (istgt) used to verify our HPiSCSI target and
+# Reference iSCSI target (istgt) used to verify our Cetus iSCSI target and
 # initiator. Ported from FreeBSD/autoconf/libevent to standard POSIX so it
 # compiles on macOS and Linux with nothing but a C compiler and pthread.
 #

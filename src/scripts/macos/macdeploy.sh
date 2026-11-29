@@ -1,6 +1,6 @@
 #!/bin/zsh
 #
-# macdeploy.sh — Sign and create DMG for Swift iSCSI app bundle
+# macdeploy.sh — Sign and create DMG for Cetus iSCSI app bundle
 #
 # Called by CMake POST_BUILD or manually.
 # Mirrors Qt reference macdeploy.sh signing logic.
@@ -9,9 +9,9 @@
 #   ./scripts/macos/macdeploy.sh <unsigned_app> <deploy_dir> <version> [CODE_SIGN_IDENTITY]
 #
 # Example:
-#   ./scripts/macos/macdeploy.sh "build/unsigned/Swift iSCSI Target.app" build/dist 0.3.0
-#   ./scripts/macos/macdeploy.sh "build/unsigned/Swift iSCSI Initiator.app" build/dist 0.3.0
-#   ./scripts/macos/macdeploy.sh "build/unsigned/Swift iSCSI Target.app" build/dist 0.3.0 "Developer ID Application: You (TEAMID)"
+#   ./scripts/macos/macdeploy.sh "build/unsigned/Cetus iSCSI Target.app" build/dist 0.3.0
+#   ./scripts/macos/macdeploy.sh "build/unsigned/Cetus iSCSI Initiator.app" build/dist 0.3.0
+#   ./scripts/macos/macdeploy.sh "build/unsigned/Cetus iSCSI Target.app" build/dist 0.3.0 "Developer ID Application: You (TEAMID)"
 #
 
 set -euo pipefail
@@ -50,13 +50,13 @@ warn()  { printf '%b\n' "${YELLOW}[deploy]${NC} $*"; }
 
 INITIATOR_DEXT_DST=""
 INITIATOR_DEXT_DEPLOY_COPY=""
-INITIATOR_APP_ENTITLEMENTS="${REPO_ROOT}/src/initiator/SwiftISCSI-Initiator.entitlements"
-TARGET_APP_ENTITLEMENTS="${REPO_ROOT}/target/SwiftISCSI-Target.entitlements"
-DRIVER_DEXT_ENTITLEMENTS="${REPO_ROOT}/src/driver/macos/SwiftISCSIDext/SwiftISCSIDext.entitlements"
+INITIATOR_APP_ENTITLEMENTS="${REPO_ROOT}/src/initiator/CetusISCSI-Initiator.entitlements"
+TARGET_APP_ENTITLEMENTS="${REPO_ROOT}/target/CetusISCSI-Target.entitlements"
+DRIVER_DEXT_ENTITLEMENTS="${REPO_ROOT}/src/driver/macos/CetusISCSIDext/CetusISCSIDext.entitlements"
 
 find_initiator_dext() {
-    if [[ -n "${SWIFTISCSI_DEXT_PATH:-}" && -d "${SWIFTISCSI_DEXT_PATH}" ]]; then
-        echo "${SWIFTISCSI_DEXT_PATH}"
+    if [[ -n "${CETUSISCSI_DEXT_PATH:-}" && -d "${CETUSISCSI_DEXT_PATH}" ]]; then
+        echo "${CETUSISCSI_DEXT_PATH}"
         return 0
     fi
 
@@ -83,10 +83,10 @@ find_initiator_dext() {
     )
 
     local -a preferred_names=(
-        "com.swiftiscsi.initiator.dext.vhba.dext"
-        "SwiftISCSIDext.dext"
-        "com.swiftiscsi.initiator.dext.vhba.systemextension"
-        "SwiftISCSIDext.systemextension"
+        "com.cetuslab.cetusiscsi.initiator.dext.vhba.dext"
+        "CetusISCSIDext.dext"
+        "com.cetuslab.cetusiscsi.initiator.dext.vhba.systemextension"
+        "CetusISCSIDext.systemextension"
     )
 
     local dir
@@ -122,7 +122,7 @@ embed_initiator_driver() {
 
     if ! dext_src="$(find_initiator_dext)"; then
         error "  DEXT not found; cannot package initiator without driver bundle"
-        error "  Set SWIFTISCSI_DEXT_PATH=<path/to/*.dext> to provide an explicit bundle"
+        error "  Set CETUSISCSI_DEXT_PATH=<path/to/*.dext> to provide an explicit bundle"
         return 1
     fi
 
@@ -232,12 +232,12 @@ mkdir -p "$DEPLOY_DIR"
 rm -rf "$SIGNED_APP"
 cp -a "$UNSIGNED_APP" "$SIGNED_APP"
 
-if [[ "$APP_BASENAME" == "Swift iSCSI Initiator.app" ]]; then
+if [[ "$APP_BASENAME" == "Cetus iSCSI Initiator.app" ]]; then
     info "  Embedding DriverKit extension into initiator bundle"
     embed_initiator_driver
 fi
 
-if [[ "$APP_BASENAME" == "Swift iSCSI Initiator.app" ]]; then
+if [[ "$APP_BASENAME" == "Cetus iSCSI Initiator.app" ]]; then
     if [[ "$IDENTITY" == "-" ]]; then
         warn "  Mode: ad-hoc signing (no certificate found)"
     else
@@ -249,7 +249,7 @@ else
     # Target.  Both the target and the initiator run sandboxed.
     # Previously this branch signed without `--entitlements`,
     # so the target's `app-sandbox: true` declaration in
-    # SwiftISCSI-Target.entitlements was never embedded into the signed
+    # CetusISCSI-Target.entitlements was never embedded into the signed
     # binary and the sandbox never activated at runtime.  We now pass
     # the entitlements file explicitly so the target genuinely runs
     # sandboxed — matching the initiator's behaviour and the contents

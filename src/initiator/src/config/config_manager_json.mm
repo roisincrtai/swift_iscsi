@@ -9,7 +9,7 @@
 //     {
 //       "configVersion": 1,
 //       "settings": {
-//         "initiatorName": "iqn.2026-04.com.swiftiscsi:host",
+//         "initiatorName": "iqn.2026-04.com.cetuslab:host",
 //         "maxRecvDataSegmentLength": 262144,
 //         "maxBurstLength":           1048576,
 //         "firstBurstLength":         65536,

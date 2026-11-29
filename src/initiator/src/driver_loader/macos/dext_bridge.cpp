@@ -16,7 +16,7 @@
 
 namespace {
 
-constexpr const char* kDriverServiceName = "SwiftISCSIDextVHBA";
+constexpr const char* kDriverServiceName = "CetusISCSIDextVHBA";
 
 char kIpcQueueKey;
 /* There is no task-callback queue: callbacks run inline on m_ipcQueue
@@ -241,7 +241,7 @@ bool DextBridge::setupNotificationPorts() {
      * relies on (no extra mutex needed for IPC dispatch state).
      */
     if (!m_ipcQueue) {
-        m_ipcQueue = dispatch_queue_create("com.swiftiscsi.bridge.ipc",
+        m_ipcQueue = dispatch_queue_create("com.cetuslab.cetusiscsi.bridge.ipc",
                                            DISPATCH_QUEUE_SERIAL);
         if (m_ipcQueue) {
             dispatch_queue_set_specific(m_ipcQueue,
@@ -260,7 +260,7 @@ bool DextBridge::setupNotificationPorts() {
      * completeScsiCmd are routed to m_cleanupQueue to avoid
      * deadlocking m_ipcQueue against onCompletionDrained. */
     if (!m_cleanupQueue) {
-        m_cleanupQueue = dispatch_queue_create("com.swiftiscsi.bridge.cleanup",
+        m_cleanupQueue = dispatch_queue_create("com.cetuslab.cetusiscsi.bridge.cleanup",
                                                DISPATCH_QUEUE_SERIAL);
         if (m_cleanupQueue) {
             dispatch_queue_set_specific(m_cleanupQueue,
@@ -405,7 +405,7 @@ bool DextBridge::registerAsyncCallbacks() {
      * notify port (we don't need a third dedicated port — the
      * trampoline is distinct, the data is empty). */
     bool ok = true;
-    ok = registerOne(kSwiftISCSIDextRegisterCompletionDrainedAction,
+    ok = registerOne(kCetusISCSIDextRegisterCompletionDrainedAction,
                      m_ioNotifyPort ? IONotificationPortGetMachPort(m_ioNotifyPort)
                                     : MACH_PORT_NULL,
                      &DextCompletionDrainedTrampoline,
@@ -414,7 +414,7 @@ bool DextBridge::registerAsyncCallbacks() {
     /* Register the submission-wake action.  The DEXT fires this
      * after submitToRing enqueues an entry with drainerRunning==0;
      * the trampoline kicks drainSubmissionRing onto m_ipcQueue. */
-    ok = registerOne(kSwiftISCSIDextRegisterSubmissionDrainedAction,
+    ok = registerOne(kCetusISCSIDextRegisterSubmissionDrainedAction,
                      m_ioNotifyPort ? IONotificationPortGetMachPort(m_ioNotifyPort)
                                     : MACH_PORT_NULL,
                      &DextSubmissionWakeTrampoline,
@@ -423,7 +423,7 @@ bool DextBridge::registerAsyncCallbacks() {
     /* Register the task-completed ack.  The DEXT fires this only after
      * ParallelTaskCompletion returns for a tag; by then the bridge has
      * already released any zero-copy mapping and only retires bookkeeping. */
-    ok = registerOne(kSwiftISCSIDextRegisterTaskCompletedAction,
+    ok = registerOne(kCetusISCSIDextRegisterTaskCompletedAction,
                      m_ioNotifyPort ? IONotificationPortGetMachPort(m_ioNotifyPort)
                                     : MACH_PORT_NULL,
                      &DextTaskCompletedTrampoline,
@@ -467,12 +467,12 @@ void DextBridge::dispatchTaskRequest(const DextTaskRequest& task,
         if (m_cleanupQueue) {
             dispatch_async(m_cleanupQueue, ^{
                 (void)this->completeScsiCmd(failedTag,
-                                            kSwiftISCSIDextTaskFailed,
+                                            kCetusISCSIDextTaskFailed,
                                             {},
                                             0);
             });
         } else {
-            (void)completeScsiCmd(failedTag, kSwiftISCSIDextTaskFailed, {}, 0);
+            (void)completeScsiCmd(failedTag, kCetusISCSIDextTaskFailed, {}, 0);
         }
     } catch (...) {
         emitError("DEXT task callback threw an exception");
@@ -480,12 +480,12 @@ void DextBridge::dispatchTaskRequest(const DextTaskRequest& task,
         if (m_cleanupQueue) {
             dispatch_async(m_cleanupQueue, ^{
                 (void)this->completeScsiCmd(failedTag,
-                                            kSwiftISCSIDextTaskFailed,
+                                            kCetusISCSIDextTaskFailed,
                                             {},
                                             0);
             });
         } else {
-            (void)completeScsiCmd(failedTag, kSwiftISCSIDextTaskFailed, {}, 0);
+            (void)completeScsiCmd(failedTag, kCetusISCSIDextTaskFailed, {}, 0);
         }
     }
 }
@@ -550,11 +550,11 @@ void DextBridge::onIoTaskAsyncDecoded(IOReturn result,
         IscsiLogger::instance()->warn("BRIDGE", buf);
         return;
     }
-    if (numArgs < kSwiftISCSIDextTaskAsyncSlotCount || !args) {
+    if (numArgs < kCetusISCSIDextTaskAsyncSlotCount || !args) {
         char buf[128];
         std::snprintf(buf, sizeof(buf),
             "onIoTaskAsync — short payload numArgs=%u expected>=%u",
-            numArgs, (unsigned)kSwiftISCSIDextTaskAsyncSlotCount);
+            numArgs, (unsigned)kCetusISCSIDextTaskAsyncSlotCount);
         IscsiLogger::instance()->error("BRIDGE", buf);
         return;
     }
@@ -571,10 +571,10 @@ void DextBridge::onIoTaskAsyncDecoded(IOReturn result,
     task.dataSlotIndex            = task.taskTag;   /* vestigial — keep set to taskTag */
 
     {
-        uint8_t cdbBuf[kSwiftISCSIDextMaxCDBLength];
+        uint8_t cdbBuf[kCetusISCSIDextMaxCDBLength];
         std::memcpy(cdbBuf,     &args[4], sizeof(uint64_t));
         std::memcpy(cdbBuf + 8, &args[5], sizeof(uint64_t));
-        const uint8_t copyLen = std::min<uint8_t>(cdbLength, kSwiftISCSIDextMaxCDBLength);
+        const uint8_t copyLen = std::min<uint8_t>(cdbLength, kCetusISCSIDextMaxCDBLength);
         task.cdb.assign(cdbBuf, cdbBuf + copyLen);
     }
 
@@ -625,7 +625,7 @@ void DextBridge::onIoTaskAsyncDecoded(IOReturn result,
          * to the framework so the SCSI stack doesn't time out. */
         IscsiLogger::instance()->warn("BRIDGE",
             "onIoTaskAsync — no callback registered, failing task");
-        dispatchFailedTaskCompletion(task.taskTag, kSwiftISCSIDextTaskFailed);
+        dispatchFailedTaskCompletion(task.taskTag, kCetusISCSIDextTaskFailed);
         return;
     }
 
@@ -707,8 +707,8 @@ void DextBridge::drainSubmissionRing() {
     if (!m_submissionHdr || !m_submissionEntries) {
         return;
     }
-    SwiftISCSIDextRingHeader      *hdr     = m_submissionHdr;
-    SwiftISCSIDextSubmissionEntry *entries = m_submissionEntries;
+    CetusISCSIDextRingHeader      *hdr     = m_submissionHdr;
+    CetusISCSIDextSubmissionEntry *entries = m_submissionEntries;
     const uint32_t              cap     = hdr->entryCount;
 
     __atomic_store_n(&hdr->drainerRunning, 1, __ATOMIC_RELEASE);
@@ -716,18 +716,18 @@ void DextBridge::drainSubmissionRing() {
         __atomic_load_n(&hdr->producerEpoch, __ATOMIC_ACQUIRE);
 
     uint32_t drained = 0;
-    while (drained < kSwiftISCSIDextDrainBatchSize) {
+    while (drained < kCetusISCSIDextDrainBatchSize) {
         const uint32_t head = __atomic_load_n(&hdr->head, __ATOMIC_ACQUIRE);
         const uint32_t tail = __atomic_load_n(&hdr->tail, __ATOMIC_RELAXED);
         if (head == tail) break;
 
         /* Copy entry out before advancing tail. */
-        SwiftISCSIDextSubmissionEntry e = entries[tail % cap];
+        CetusISCSIDextSubmissionEntry e = entries[tail % cap];
         __atomic_store_n(&hdr->tail, tail + 1, __ATOMIC_RELEASE);
 
         /* Dispatch to the upper iSCSI layer.  SCSI vs mgmt is
          * discriminated by entryType. */
-        if (e.entryType == kSwiftISCSIDextSubmissionScsi) {
+        if (e.entryType == kCetusISCSIDextSubmissionScsi) {
             DextTaskRequest req;
             req.taskTag        = e.taskTag;
             req.targetId       = e.targetId;
@@ -737,7 +737,7 @@ void DextBridge::drainSubmissionRing() {
             req.timeoutMs      = e.timeoutMs;
             req.dataSlotIndex  = e.taskTag;   /* legacy alias */
             const uint8_t cdbLen =
-                std::min<uint8_t>(e.cdbLength, kSwiftISCSIDextMaxCDBLength);
+                std::min<uint8_t>(e.cdbLength, kCetusISCSIDextMaxCDBLength);
             req.cdb.assign(e.cdb, e.cdb + cdbLen);
 
             /* Cache for diagnostics on later acquireSlotMapping
@@ -758,9 +758,9 @@ void DextBridge::drainSubmissionRing() {
             if (cb) {
                 dispatchTaskRequest(req, std::move(cb));
             } else {
-                dispatchFailedTaskCompletion(req.taskTag, kSwiftISCSIDextTaskFailed);
+                dispatchFailedTaskCompletion(req.taskTag, kCetusISCSIDextTaskFailed);
             }
-        } else if (e.entryType == kSwiftISCSIDextSubmissionMgmt) {
+        } else if (e.entryType == kCetusISCSIDextSubmissionMgmt) {
             DextTaskMgmtRequest req;
             req.mgmtTag    = e.taskTag;     /* mgmt path stores mgmtTag in taskTag slot */
             req.targetId   = e.targetId;
@@ -795,7 +795,7 @@ void DextBridge::drainSubmissionRing() {
         }
         if (conn != IO_OBJECT_NULL) {
             (void)IOConnectCallScalarMethod(conn,
-                                            kSwiftISCSIDextWakeSubmissionProducers,
+                                            kCetusISCSIDextWakeSubmissionProducers,
                                             nullptr, 0,
                                             nullptr, nullptr);
         }
@@ -811,7 +811,7 @@ void DextBridge::drainSubmissionRing() {
         __atomic_load_n(&hdr->producerEpoch, __ATOMIC_ACQUIRE);
     const bool more = (cur_head != cur_tail)
                    || (cur_epoch != epoch_at_start)
-                   || (drained == kSwiftISCSIDextDrainBatchSize);
+                   || (drained == kCetusISCSIDextDrainBatchSize);
     if (more && m_ipcQueue) {
         dispatch_async(m_ipcQueue, ^{
             this->drainSubmissionRing();
@@ -826,7 +826,7 @@ void DextBridge::onTaskMgmtAsyncDecoded(IOReturn result,
     if (result != kIOReturnSuccess) {
         return;
     }
-    if (numArgs < kSwiftISCSIDextTaskMgmtAsyncSlotCount || !args) {
+    if (numArgs < kCetusISCSIDextTaskMgmtAsyncSlotCount || !args) {
         IscsiLogger::instance()->error("BRIDGE",
             "onTaskMgmtAsync — short payload");
         return;
@@ -883,7 +883,7 @@ std::string DextBridge::lastError() const {
  * output buffer; this method just calls the selector and zero-fills on
  * any failure path so the UI's "—" placeholders stay consistent.
  */
-bool DextBridge::getVhbaStats(SwiftISCSIDextVhbaStatsSnapshot *out) const {
+bool DextBridge::getVhbaStats(CetusISCSIDextVhbaStatsSnapshot *out) const {
     if (!out) return false;
     std::memset(out, 0, sizeof(*out));
 
@@ -900,7 +900,7 @@ bool DextBridge::getVhbaStats(SwiftISCSIDextVhbaStatsSnapshot *out) const {
 
     size_t outSize = sizeof(*out);
     const kern_return_t kr = IOConnectCallStructMethod(conn,
-                                                       kSwiftISCSIDextGetVhbaStats,
+                                                       kCetusISCSIDextGetVhbaStats,
                                                        /* input  */ nullptr, 0,
                                                        /* output */ out, &outSize);
     if (kr != KERN_SUCCESS || outSize < sizeof(*out)) {
@@ -938,7 +938,7 @@ bool DextBridge::connectToDriver() {
                 m_service = IO_OBJECT_NULL;
                 errorMessage = "IOServiceOpen failed";
             } else {
-                kr = callMethod(kSwiftISCSIDextOpen, nullptr, 0);
+                kr = callMethod(kCetusISCSIDextOpen, nullptr, 0);
                 if (kr != KERN_SUCCESS) {
                     IOServiceClose(m_connection);
                     m_connection = IO_OBJECT_NULL;
@@ -1010,7 +1010,7 @@ bool DextBridge::connectToDriver() {
 /*
  * Map both ring buffers via IOConnectMapMemory64 with the fixed
  * memoryTypes the DEXT's CopyClientMemoryForType_Impl recognises.
- * Layout: SwiftISCSIDextRingHeader at offset 0; entry array at
+ * Layout: CetusISCSIDextRingHeader at offset 0; entry array at
  * offset header.headerBytes.
  */
 bool DextBridge::mapRingBuffers() {
@@ -1029,7 +1029,7 @@ bool DextBridge::mapRingBuffers() {
         mach_vm_address_t addr = 0;
         mach_vm_size_t    sz   = 0;
         kern_return_t kr = IOConnectMapMemory64(conn,
-                                                kSwiftISCSIDextMemSubmissionRing,
+                                                kCetusISCSIDextMemSubmissionRing,
                                                 mach_task_self(),
                                                 &addr, &sz,
                                                 kIOMapAnywhere);
@@ -1043,8 +1043,8 @@ bool DextBridge::mapRingBuffers() {
         }
         m_submissionRingAddr = addr;
         m_submissionRingSize = sz;
-        m_submissionHdr      = reinterpret_cast<SwiftISCSIDextRingHeader *>(addr);
-        m_submissionEntries  = reinterpret_cast<SwiftISCSIDextSubmissionEntry *>(
+        m_submissionHdr      = reinterpret_cast<CetusISCSIDextRingHeader *>(addr);
+        m_submissionEntries  = reinterpret_cast<CetusISCSIDextSubmissionEntry *>(
             reinterpret_cast<uint8_t *>(addr) + m_submissionHdr->headerBytes);
 
         char buf[200];
@@ -1063,7 +1063,7 @@ bool DextBridge::mapRingBuffers() {
         mach_vm_address_t addr = 0;
         mach_vm_size_t    sz   = 0;
         kern_return_t kr = IOConnectMapMemory64(conn,
-                                                kSwiftISCSIDextMemCompletionRing,
+                                                kCetusISCSIDextMemCompletionRing,
                                                 mach_task_self(),
                                                 &addr, &sz,
                                                 kIOMapAnywhere);
@@ -1075,7 +1075,7 @@ bool DextBridge::mapRingBuffers() {
             emitError(buf);
             /* Roll back the submission mapping. */
             IOConnectUnmapMemory64(conn,
-                                   kSwiftISCSIDextMemSubmissionRing,
+                                   kCetusISCSIDextMemSubmissionRing,
                                    mach_task_self(),
                                    m_submissionRingAddr);
             m_submissionRingAddr = 0;
@@ -1086,8 +1086,8 @@ bool DextBridge::mapRingBuffers() {
         }
         m_completionRingAddr = addr;
         m_completionRingSize = sz;
-        m_completionHdr      = reinterpret_cast<SwiftISCSIDextRingHeader *>(addr);
-        m_completionEntries  = reinterpret_cast<SwiftISCSIDextCompletionEntry *>(
+        m_completionHdr      = reinterpret_cast<CetusISCSIDextRingHeader *>(addr);
+        m_completionEntries  = reinterpret_cast<CetusISCSIDextCompletionEntry *>(
             reinterpret_cast<uint8_t *>(addr) + m_completionHdr->headerBytes);
 
         char buf[200];
@@ -1108,13 +1108,13 @@ void DextBridge::unmapRingBuffers(io_connect_t conn) {
     if (conn != IO_OBJECT_NULL) {
         if (m_submissionRingAddr != 0) {
             IOConnectUnmapMemory64(conn,
-                                   kSwiftISCSIDextMemSubmissionRing,
+                                   kCetusISCSIDextMemSubmissionRing,
                                    mach_task_self(),
                                    m_submissionRingAddr);
         }
         if (m_completionRingAddr != 0) {
             IOConnectUnmapMemory64(conn,
-                                   kSwiftISCSIDextMemCompletionRing,
+                                   kCetusISCSIDextMemCompletionRing,
                                    mach_task_self(),
                                    m_completionRingAddr);
         }
@@ -1137,7 +1137,7 @@ void DextBridge::unmapAllSlotMappings(io_connect_t conn) {
     }
     for (auto& kv : m_slotMappings) {
         const uint32_t  tag     = kv.first;
-        const uint64_t  memType = (uint64_t)kSwiftISCSIDextMemPerTaskBase | (uint64_t)tag;
+        const uint64_t  memType = (uint64_t)kCetusISCSIDextMemPerTaskBase | (uint64_t)tag;
         IOConnectUnmapMemory64(conn,
                                (uint32_t)memType,
                                mach_task_self(),
@@ -1218,7 +1218,7 @@ void DextBridge::disconnectFromDriver() {
         unmapRingBuffers(savedConn);
 
         (void)IOConnectCallStructMethod(savedConn,
-                                         kSwiftISCSIDextClose,
+                                         kCetusISCSIDextClose,
                                          nullptr, 0, nullptr, nullptr);
         IOServiceClose(savedConn);
     }
@@ -1282,7 +1282,7 @@ bool DextBridge::createTarget(uint32_t targetId,
         return false;
     }
 
-    SwiftISCSIDextCreateTargetArgs args;
+    CetusISCSIDextCreateTargetArgs args;
     std::memset(&args, 0, sizeof(args));
     args.targetId = targetId;
     args.capacityBlocks = capacityBlocks;
@@ -1298,7 +1298,7 @@ bool DextBridge::createTarget(uint32_t targetId,
         args.iqn[sizeof(args.iqn) - 1] = '\0';
     }
 
-    kern_return_t kr = callMethod(kSwiftISCSIDextCreateTarget, &args, sizeof(args));
+    kern_return_t kr = callMethod(kCetusISCSIDextCreateTarget, &args, sizeof(args));
     if (kr != KERN_SUCCESS) {
         char buf[160];
         std::snprintf(buf, sizeof(buf),
@@ -1346,9 +1346,9 @@ bool DextBridge::removeTarget(uint32_t targetId) {
         IscsiLogger::instance()->warn("BRIDGE", buf);
         return false;
     }
-    SwiftISCSIDextRemoveTargetArgs args;
+    CetusISCSIDextRemoveTargetArgs args;
     args.targetId = targetId;
-    kern_return_t kr = callMethod(kSwiftISCSIDextRemoveTarget, &args, sizeof(args));
+    kern_return_t kr = callMethod(kCetusISCSIDextRemoveTarget, &args, sizeof(args));
     if (kr != KERN_SUCCESS) {
         char buf[160];
         std::snprintf(buf, sizeof(buf),
@@ -1399,7 +1399,7 @@ bool DextBridge::completeScsiCmd(uint32_t taskTag,
 
     /* Build the completion entry (small fixed-size metadata; no data
      * payload — payload stays on the per-task IOMD). */
-    SwiftISCSIDextCompletionEntry entry;
+    CetusISCSIDextCompletionEntry entry;
     std::memset(&entry, 0, sizeof(entry));
     entry.taskTag              = taskTag;
     entry.scsiStatus           = scsiStatus;
@@ -1434,8 +1434,8 @@ bool DextBridge::completeScsiCmd(uint32_t taskTag,
      *   5. Snapshot drainerRunning under producerMutex; release
      *      lock; if drainerRunning was 0 fire the wake doorbell.
      */
-    SwiftISCSIDextRingHeader      *hdr     = m_completionHdr;
-    SwiftISCSIDextCompletionEntry *entries = m_completionEntries;
+    CetusISCSIDextRingHeader      *hdr     = m_completionHdr;
+    CetusISCSIDextCompletionEntry *entries = m_completionEntries;
     const uint32_t              cap     = hdr->entryCount;
 
     bool needDoorbell = false;
@@ -1488,7 +1488,7 @@ bool DextBridge::completeScsiCmd(uint32_t taskTag,
             kern_return_t wakeKr = KERN_FAILURE;
             for (uint32_t attempt = 0; attempt < 3; attempt++) {
                 wakeKr = IOConnectCallScalarMethod(conn,
-                                                   kSwiftISCSIDextWakeCompletionDrainer,
+                                                   kCetusISCSIDextWakeCompletionDrainer,
                                                    nullptr, 0,
                                                    nullptr, nullptr);
                 if (wakeKr == KERN_SUCCESS) {
@@ -1557,13 +1557,13 @@ bool DextBridge::completeTaskMgmt(uint32_t mgmtTag, uint8_t response) {
         conn = m_connection;
     }
 
-    SwiftISCSIDextTaskMgmtCompletion completion;
+    CetusISCSIDextTaskMgmtCompletion completion;
     std::memset(&completion, 0, sizeof(completion));
     completion.mgmtTag = mgmtTag;
     completion.response = response;
 
     const kern_return_t kr = IOConnectCallStructMethod(conn,
-                                                        kSwiftISCSIDextCompleteTaskMgmt,
+                                                        kCetusISCSIDextCompleteTaskMgmt,
                                                         &completion,
                                                         sizeof(completion),
                                                         nullptr,
@@ -1610,7 +1610,7 @@ std::string DextBridge::formatInFlightContext(uint32_t taskTag) const {
         return std::string();
     }
 
-    /* CDB hex bytes (up to kSwiftISCSIDextMaxCDBLength = 16). */
+    /* CDB hex bytes (up to kCetusISCSIDextMaxCDBLength = 16). */
     char cdbHex[64] = {0};
     {
         size_t off = 0;
@@ -1631,9 +1631,9 @@ std::string DextBridge::formatInFlightContext(uint32_t taskTag) const {
 
     const char* dirStr = "?";
     switch (snap.dataDirection) {
-        case kSwiftISCSIDextDataNone:  dirStr = "NONE";  break;
-        case kSwiftISCSIDextDataRead:  dirStr = "READ";  break;
-        case kSwiftISCSIDextDataWrite: dirStr = "WRITE"; break;
+        case kCetusISCSIDextDataNone:  dirStr = "NONE";  break;
+        case kCetusISCSIDextDataRead:  dirStr = "READ";  break;
+        case kCetusISCSIDextDataWrite: dirStr = "WRITE"; break;
         default: break;
     }
 
@@ -1690,7 +1690,7 @@ uint8_t* DextBridge::acquireSlotMapping(uint32_t taskTag,
      * which acquireSlotMapping runs (very low).
      */
     const uint64_t memType =
-        (uint64_t)kSwiftISCSIDextMemPerTaskBase | (uint64_t)taskTag;
+        (uint64_t)kCetusISCSIDextMemPerTaskBase | (uint64_t)taskTag;
 
     std::lock_guard<std::mutex> slotLock(m_slotMapMutex);
 
@@ -1763,7 +1763,7 @@ void DextBridge::releaseSlotMapping(uint32_t taskTag) {
     }
     if (addr != 0 && conn != IO_OBJECT_NULL) {
         const uint64_t memType =
-            (uint64_t)kSwiftISCSIDextMemPerTaskBase | (uint64_t)taskTag;
+            (uint64_t)kCetusISCSIDextMemPerTaskBase | (uint64_t)taskTag;
         const kern_return_t kr =
             IOConnectUnmapMemory64(conn,
                                    (uint32_t)memType,

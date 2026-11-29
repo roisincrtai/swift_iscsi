@@ -2,22 +2,22 @@ import SwiftUI
 import Foundation
 import Combine
 
-@_silgen_name("swiftiscsi_runtime_create")
-private func swiftiscsi_runtime_create() -> UnsafeMutableRawPointer?
-@_silgen_name("swiftiscsi_runtime_destroy")
-private func swiftiscsi_runtime_destroy(_ handle: UnsafeMutableRawPointer?)
-@_silgen_name("swiftiscsi_runtime_start_portal")
-private func swiftiscsi_runtime_start_portal(
+@_silgen_name("cetusiscsi_runtime_create")
+private func cetusiscsi_runtime_create() -> UnsafeMutableRawPointer?
+@_silgen_name("cetusiscsi_runtime_destroy")
+private func cetusiscsi_runtime_destroy(_ handle: UnsafeMutableRawPointer?)
+@_silgen_name("cetusiscsi_runtime_start_portal")
+private func cetusiscsi_runtime_start_portal(
     _ handle: UnsafeMutableRawPointer?,
     _ address: UnsafePointer<CChar>?,
     _ port: UInt16
 ) -> Bool
-@_silgen_name("swiftiscsi_runtime_stop_portal")
-private func swiftiscsi_runtime_stop_portal(_ handle: UnsafeMutableRawPointer?)
-@_silgen_name("swiftiscsi_runtime_is_portal_running")
-private func swiftiscsi_runtime_is_portal_running(_ handle: UnsafeMutableRawPointer?) -> Bool
-@_silgen_name("swiftiscsi_runtime_add_target")
-private func swiftiscsi_runtime_add_target(
+@_silgen_name("cetusiscsi_runtime_stop_portal")
+private func cetusiscsi_runtime_stop_portal(_ handle: UnsafeMutableRawPointer?)
+@_silgen_name("cetusiscsi_runtime_is_portal_running")
+private func cetusiscsi_runtime_is_portal_running(_ handle: UnsafeMutableRawPointer?) -> Bool
+@_silgen_name("cetusiscsi_runtime_add_target")
+private func cetusiscsi_runtime_add_target(
     _ handle: UnsafeMutableRawPointer?,
     _ iqn: UnsafePointer<CChar>?,
     _ alias: UnsafePointer<CChar>?,
@@ -30,15 +30,15 @@ private func swiftiscsi_runtime_add_target(
     _ mutualChapUsername: UnsafePointer<CChar>?,
     _ mutualChapSecret: UnsafePointer<CChar>?
 ) -> Bool
-@_silgen_name("swiftiscsi_runtime_remove_target")
-private func swiftiscsi_runtime_remove_target(
+@_silgen_name("cetusiscsi_runtime_remove_target")
+private func cetusiscsi_runtime_remove_target(
     _ handle: UnsafeMutableRawPointer?,
     _ iqn: UnsafePointer<CChar>?
 ) -> Bool
 
 // Disk management
-@_silgen_name("swiftiscsi_runtime_add_disk")
-private func swiftiscsi_runtime_add_disk(
+@_silgen_name("cetusiscsi_runtime_add_disk")
+private func cetusiscsi_runtime_add_disk(
     _ handle: UnsafeMutableRawPointer?,
     _ diskId: UnsafePointer<CChar>?,
     _ diskType: Int32,
@@ -47,15 +47,15 @@ private func swiftiscsi_runtime_add_disk(
     _ blockSize: UInt32,
     _ alias: UnsafePointer<CChar>?
 ) -> Bool
-@_silgen_name("swiftiscsi_runtime_remove_disk")
-private func swiftiscsi_runtime_remove_disk(
+@_silgen_name("cetusiscsi_runtime_remove_disk")
+private func cetusiscsi_runtime_remove_disk(
     _ handle: UnsafeMutableRawPointer?,
     _ diskId: UnsafePointer<CChar>?
 ) -> Bool
 
 // LUN management
-@_silgen_name("swiftiscsi_runtime_map_lun")
-private func swiftiscsi_runtime_map_lun(
+@_silgen_name("cetusiscsi_runtime_map_lun")
+private func cetusiscsi_runtime_map_lun(
     _ handle: UnsafeMutableRawPointer?,
     _ targetIqn: UnsafePointer<CChar>?,
     _ lunId: UInt64,
@@ -63,20 +63,20 @@ private func swiftiscsi_runtime_map_lun(
     _ readOnly: Bool,
     _ alias: UnsafePointer<CChar>?
 ) -> Bool
-@_silgen_name("swiftiscsi_runtime_unmap_lun")
-private func swiftiscsi_runtime_unmap_lun(
+@_silgen_name("cetusiscsi_runtime_unmap_lun")
+private func cetusiscsi_runtime_unmap_lun(
     _ handle: UnsafeMutableRawPointer?,
     _ targetIqn: UnsafePointer<CChar>?,
     _ lunId: UInt64
 ) -> Bool
 
 // Config restore and query
-@_silgen_name("swiftiscsi_runtime_restore_config")
-private func swiftiscsi_runtime_restore_config(_ handle: UnsafeMutableRawPointer?)
-@_silgen_name("swiftiscsi_runtime_get_target_count")
-private func swiftiscsi_runtime_get_target_count(_ handle: UnsafeMutableRawPointer?) -> Int32
-@_silgen_name("swiftiscsi_runtime_get_target_info")
-private func swiftiscsi_runtime_get_target_info(
+@_silgen_name("cetusiscsi_runtime_restore_config")
+private func cetusiscsi_runtime_restore_config(_ handle: UnsafeMutableRawPointer?)
+@_silgen_name("cetusiscsi_runtime_get_target_count")
+private func cetusiscsi_runtime_get_target_count(_ handle: UnsafeMutableRawPointer?) -> Int32
+@_silgen_name("cetusiscsi_runtime_get_target_info")
+private func cetusiscsi_runtime_get_target_info(
     _ handle: UnsafeMutableRawPointer?, _ index: Int32,
     _ iqnBuf: UnsafeMutablePointer<CChar>?, _ iqnBufLen: Int32,
     _ aliasBuf: UnsafeMutablePointer<CChar>?, _ aliasBufLen: Int32,
@@ -84,10 +84,10 @@ private func swiftiscsi_runtime_get_target_info(
     _ listenPort: UnsafeMutablePointer<UInt16>?,
     _ chapRequired: UnsafeMutablePointer<Bool>?
 ) -> Bool
-@_silgen_name("swiftiscsi_runtime_get_disk_count")
-private func swiftiscsi_runtime_get_disk_count(_ handle: UnsafeMutableRawPointer?) -> Int32
-@_silgen_name("swiftiscsi_runtime_get_disk_info")
-private func swiftiscsi_runtime_get_disk_info(
+@_silgen_name("cetusiscsi_runtime_get_disk_count")
+private func cetusiscsi_runtime_get_disk_count(_ handle: UnsafeMutableRawPointer?) -> Int32
+@_silgen_name("cetusiscsi_runtime_get_disk_info")
+private func cetusiscsi_runtime_get_disk_info(
     _ handle: UnsafeMutableRawPointer?, _ index: Int32,
     _ diskIdBuf: UnsafeMutablePointer<CChar>?, _ diskIdBufLen: Int32,
     _ diskType: UnsafeMutablePointer<Int32>?,
@@ -96,10 +96,10 @@ private func swiftiscsi_runtime_get_disk_info(
     _ blockSize: UnsafeMutablePointer<UInt32>?,
     _ aliasBuf: UnsafeMutablePointer<CChar>?, _ aliasBufLen: Int32
 ) -> Bool
-@_silgen_name("swiftiscsi_runtime_get_lun_count")
-private func swiftiscsi_runtime_get_lun_count(_ handle: UnsafeMutableRawPointer?, _ targetIqn: UnsafePointer<CChar>?) -> Int32
-@_silgen_name("swiftiscsi_runtime_get_lun_info")
-private func swiftiscsi_runtime_get_lun_info(
+@_silgen_name("cetusiscsi_runtime_get_lun_count")
+private func cetusiscsi_runtime_get_lun_count(_ handle: UnsafeMutableRawPointer?, _ targetIqn: UnsafePointer<CChar>?) -> Int32
+@_silgen_name("cetusiscsi_runtime_get_lun_info")
+private func cetusiscsi_runtime_get_lun_info(
     _ handle: UnsafeMutableRawPointer?, _ targetIqn: UnsafePointer<CChar>?, _ index: Int32,
     _ lunId: UnsafeMutablePointer<UInt64>?,
     _ diskIdBuf: UnsafeMutablePointer<CChar>?, _ diskIdBufLen: Int32,
@@ -108,8 +108,8 @@ private func swiftiscsi_runtime_get_lun_info(
 ) -> Bool
 
 // I/O statistics — per-disk
-@_silgen_name("swiftiscsi_runtime_get_disk_stats")
-private func swiftiscsi_runtime_get_disk_stats(
+@_silgen_name("cetusiscsi_runtime_get_disk_stats")
+private func cetusiscsi_runtime_get_disk_stats(
     _ handle: UnsafeMutableRawPointer?,
     _ diskId: UnsafePointer<CChar>?,
     _ bytesRead: UnsafeMutablePointer<UInt64>?,
@@ -119,15 +119,15 @@ private func swiftiscsi_runtime_get_disk_stats(
 ) -> Bool
 
 // Session count for a specific target
-@_silgen_name("swiftiscsi_runtime_get_session_count")
-private func swiftiscsi_runtime_get_session_count(
+@_silgen_name("cetusiscsi_runtime_get_session_count")
+private func cetusiscsi_runtime_get_session_count(
     _ handle: UnsafeMutableRawPointer?,
     _ targetIqn: UnsafePointer<CChar>?
 ) -> Int32
 
 // Session info for a specific target (index-based)
-@_silgen_name("swiftiscsi_runtime_get_session_info")
-private func swiftiscsi_runtime_get_session_info(
+@_silgen_name("cetusiscsi_runtime_get_session_info")
+private func cetusiscsi_runtime_get_session_info(
     _ handle: UnsafeMutableRawPointer?,
     _ targetIqn: UnsafePointer<CChar>?,
     _ index: Int32,
@@ -171,8 +171,8 @@ private typealias LogCallbackFn = @convention(c) (
     UnsafePointer<CChar>?
 ) -> Void
 
-@_silgen_name("swiftiscsi_runtime_set_log_callback")
-private func swiftiscsi_runtime_set_log_callback(
+@_silgen_name("cetusiscsi_runtime_set_log_callback")
+private func cetusiscsi_runtime_set_log_callback(
     _ handle: UnsafeMutableRawPointer?,
     _ callback: LogCallbackFn?
 )
@@ -181,26 +181,26 @@ private func swiftiscsi_runtime_set_log_callback(
 // Mirrors the C API declared in target/src/bridge/target_bridge.h.  Updates
 // take effect immediately in the C++ BonjourPublisher, which re-registers
 // every currently-known IQN as required.
-@_silgen_name("swiftiscsi_runtime_get_bonjour_enabled")
-private func swiftiscsi_runtime_get_bonjour_enabled(_ handle: UnsafeMutableRawPointer?) -> Bool
-@_silgen_name("swiftiscsi_runtime_set_bonjour_enabled")
-private func swiftiscsi_runtime_set_bonjour_enabled(
+@_silgen_name("cetusiscsi_runtime_get_bonjour_enabled")
+private func cetusiscsi_runtime_get_bonjour_enabled(_ handle: UnsafeMutableRawPointer?) -> Bool
+@_silgen_name("cetusiscsi_runtime_set_bonjour_enabled")
+private func cetusiscsi_runtime_set_bonjour_enabled(
     _ handle: UnsafeMutableRawPointer?,
     _ enabled: Bool
 )
-@_silgen_name("swiftiscsi_runtime_get_bonjour_service_prefix")
-private func swiftiscsi_runtime_get_bonjour_service_prefix(
+@_silgen_name("cetusiscsi_runtime_get_bonjour_service_prefix")
+private func cetusiscsi_runtime_get_bonjour_service_prefix(
     _ handle: UnsafeMutableRawPointer?,
     _ buf: UnsafeMutablePointer<CChar>?,
     _ bufLen: Int32
 ) -> Bool
-@_silgen_name("swiftiscsi_runtime_set_bonjour_service_prefix")
-private func swiftiscsi_runtime_set_bonjour_service_prefix(
+@_silgen_name("cetusiscsi_runtime_set_bonjour_service_prefix")
+private func cetusiscsi_runtime_set_bonjour_service_prefix(
     _ handle: UnsafeMutableRawPointer?,
     _ prefix: UnsafePointer<CChar>?
 )
-@_silgen_name("swiftiscsi_runtime_get_bonjour_active_count")
-private func swiftiscsi_runtime_get_bonjour_active_count(_ handle: UnsafeMutableRawPointer?) -> Int32
+@_silgen_name("cetusiscsi_runtime_get_bonjour_active_count")
+private func cetusiscsi_runtime_get_bonjour_active_count(_ handle: UnsafeMutableRawPointer?) -> Int32
 
 // MARK: - Tree Navigation Enum
 
@@ -466,16 +466,16 @@ class TargetViewModel: ObservableObject {
     // MARK: Initialization
 
     init() {
-        runtimeHandle = swiftiscsi_runtime_create()
+        runtimeHandle = cetusiscsi_runtime_create()
 
         // Register C++ → Swift log callback via thread-safe global trampoline
         _globalLogLock.lock()
         _globalLogTarget = self
         _globalLogLock.unlock()
-        swiftiscsi_runtime_set_log_callback(runtimeHandle, _globalLogCallback)
+        cetusiscsi_runtime_set_log_callback(runtimeHandle, _globalLogCallback)
 
         // Restore persisted disks, targets, and LUN mappings from config file
-        swiftiscsi_runtime_restore_config(runtimeHandle)
+        cetusiscsi_runtime_restore_config(runtimeHandle)
         loadPersistedConfigIntoUI()
 
         // AppConfig.shared already loaded from disk in its init — no extra load needed
@@ -500,15 +500,15 @@ class TargetViewModel: ObservableObject {
     deinit {
         // Unregister log callback before destroying runtime
         if let handle = runtimeHandle {
-            swiftiscsi_runtime_set_log_callback(handle, nil)
+            cetusiscsi_runtime_set_log_callback(handle, nil)
         }
         _globalLogLock.lock()
         _globalLogTarget = nil
         _globalLogLock.unlock()
 
         if let handle = runtimeHandle {
-            swiftiscsi_runtime_stop_portal(handle)
-            swiftiscsi_runtime_destroy(handle)
+            cetusiscsi_runtime_stop_portal(handle)
+            cetusiscsi_runtime_destroy(handle)
             runtimeHandle = nil
         }
         stopRefreshTimer()
@@ -522,7 +522,7 @@ class TargetViewModel: ObservableObject {
         let bufLen: Int32 = 512
 
         // 1. Load disks
-        let diskCount = swiftiscsi_runtime_get_disk_count(runtimeHandle)
+        let diskCount = cetusiscsi_runtime_get_disk_count(runtimeHandle)
         for i in 0..<diskCount {
             var diskIdBuf = [CChar](repeating: 0, count: Int(bufLen))
             var filePathBuf = [CChar](repeating: 0, count: Int(bufLen))
@@ -531,7 +531,7 @@ class TargetViewModel: ObservableObject {
             var sizeBytes: UInt64 = 0
             var blockSize: UInt32 = 512
 
-            guard swiftiscsi_runtime_get_disk_info(runtimeHandle, i,
+            guard cetusiscsi_runtime_get_disk_info(runtimeHandle, i,
                 &diskIdBuf, bufLen, &diskType, &filePathBuf, bufLen,
                 &sizeBytes, &blockSize, &aliasBuf, bufLen) else { continue }
 
@@ -558,7 +558,7 @@ class TargetViewModel: ObservableObject {
         }
 
         // 2. Load targets and their LUNs
-        let targetCount = swiftiscsi_runtime_get_target_count(runtimeHandle)
+        let targetCount = cetusiscsi_runtime_get_target_count(runtimeHandle)
         for i in 0..<targetCount {
             var iqnBuf = [CChar](repeating: 0, count: Int(bufLen))
             var aliasBuf = [CChar](repeating: 0, count: Int(bufLen))
@@ -566,7 +566,7 @@ class TargetViewModel: ObservableObject {
             var listenPort: UInt16 = 3260
             var chapRequired: Bool = false
 
-            guard swiftiscsi_runtime_get_target_info(runtimeHandle, i,
+            guard cetusiscsi_runtime_get_target_info(runtimeHandle, i,
                 &iqnBuf, bufLen, &aliasBuf, bufLen, &listenAddrBuf, bufLen,
                 &listenPort, &chapRequired) else { continue }
 
@@ -584,14 +584,14 @@ class TargetViewModel: ObservableObject {
             )
 
             // Load LUNs for this target
-            let lunCount = swiftiscsi_runtime_get_lun_count(runtimeHandle, iqn)
+            let lunCount = cetusiscsi_runtime_get_lun_count(runtimeHandle, iqn)
             for j in 0..<lunCount {
                 var lunId: UInt64 = 0
                 var diskIdBuf = [CChar](repeating: 0, count: Int(bufLen))
                 var lunAliasBuf = [CChar](repeating: 0, count: Int(bufLen))
                 var readOnly: Bool = false
 
-                guard swiftiscsi_runtime_get_lun_info(runtimeHandle, iqn, j,
+                guard cetusiscsi_runtime_get_lun_info(runtimeHandle, iqn, j,
                     &lunId, &diskIdBuf, bufLen, &readOnly, &lunAliasBuf, bufLen) else { continue }
 
                 let diskId = String(cString: diskIdBuf)
@@ -651,10 +651,10 @@ class TargetViewModel: ObservableObject {
         let addr = config.portalAddress
         let port = config.portalPort
         let started = addr.withCString { cAddr in
-            swiftiscsi_runtime_start_portal(handle, cAddr, port)
+            cetusiscsi_runtime_start_portal(handle, cAddr, port)
         }
 
-        portalListening = swiftiscsi_runtime_is_portal_running(handle)
+        portalListening = cetusiscsi_runtime_is_portal_running(handle)
         if started && portalListening {
             addLog("Portal listening on \(addr):\(port)", level: .info)
         } else {
@@ -667,8 +667,8 @@ class TargetViewModel: ObservableObject {
             portalListening = false
             return
         }
-        swiftiscsi_runtime_stop_portal(handle)
-        portalListening = swiftiscsi_runtime_is_portal_running(handle)
+        cetusiscsi_runtime_stop_portal(handle)
+        portalListening = cetusiscsi_runtime_is_portal_running(handle)
         addLog("Portal stopped", level: .info)
     }
 
@@ -682,7 +682,7 @@ class TargetViewModel: ObservableObject {
     func setBonjourEnabled(_ enabled: Bool) {
         config.bonjourEnabled = enabled
         guard let handle = runtimeHandle else { return }
-        swiftiscsi_runtime_set_bonjour_enabled(handle, enabled)
+        cetusiscsi_runtime_set_bonjour_enabled(handle, enabled)
         addLog("Bonjour \(enabled ? "enabled" : "disabled")", level: .info)
     }
 
@@ -693,7 +693,7 @@ class TargetViewModel: ObservableObject {
         config.bonjourServicePrefix = prefix
         guard let handle = runtimeHandle else { return }
         prefix.withCString { cPrefix in
-            swiftiscsi_runtime_set_bonjour_service_prefix(handle, cPrefix)
+            cetusiscsi_runtime_set_bonjour_service_prefix(handle, cPrefix)
         }
         addLog("Bonjour service prefix set to '\(prefix)'", level: .info)
     }
@@ -702,7 +702,7 @@ class TargetViewModel: ObservableObject {
     /// strip in the settings panel / dashboard.
     func bonjourActiveCount() -> Int {
         guard let handle = runtimeHandle else { return 0 }
-        return Int(swiftiscsi_runtime_get_bonjour_active_count(handle))
+        return Int(cetusiscsi_runtime_get_bonjour_active_count(handle))
     }
 
     // MARK: Target Management
@@ -727,7 +727,7 @@ class TargetViewModel: ObservableObject {
                             chapSecret.withCString { cChapSecret in
                                 mutualChapUsername.withCString { cMutualUser in
                                     mutualChapSecret.withCString { cMutualSecret in
-                                        swiftiscsi_runtime_add_target(
+                                        cetusiscsi_runtime_add_target(
                                             handle,
                                             cIqn,
                                             cAlias,
@@ -773,7 +773,7 @@ class TargetViewModel: ObservableObject {
     func removeTarget(id: String) {
         if let handle = runtimeHandle {
             let removed = id.withCString { cIqn in
-                swiftiscsi_runtime_remove_target(handle, cIqn)
+                cetusiscsi_runtime_remove_target(handle, cIqn)
             }
             if !removed {
                 addLog("Backend target removal failed: \(id)", level: .warning)
@@ -804,7 +804,7 @@ class TargetViewModel: ObservableObject {
             }
         }()
 
-        let ok = swiftiscsi_runtime_add_disk(runtimeHandle, id, typeCode, filePath, size, blockSize, name)
+        let ok = cetusiscsi_runtime_add_disk(runtimeHandle, id, typeCode, filePath, size, blockSize, name)
         if !ok {
             addLog("Failed to create disk in backend: \(id)", level: .error)
         }
@@ -823,7 +823,7 @@ class TargetViewModel: ObservableObject {
     }
 
     func removeDisk(id: String) {
-        let _ = swiftiscsi_runtime_remove_disk(runtimeHandle, id)
+        let _ = cetusiscsi_runtime_remove_disk(runtimeHandle, id)
         disks.removeAll { $0.id == id }
         addLog("Disk removed: \(id)", level: .info)
     }
@@ -848,7 +848,7 @@ class TargetViewModel: ObservableObject {
         let targetIqn = targets[targetIndex].id
         let lunId = UInt64(lunNumber) ?? 0
 
-        let ok = swiftiscsi_runtime_map_lun(runtimeHandle, targetIqn, lunId, diskId, readOnly, alias)
+        let ok = cetusiscsi_runtime_map_lun(runtimeHandle, targetIqn, lunId, diskId, readOnly, alias)
         if !ok {
             addLog("Failed to map LUN \(lunNumber) in backend for target \(targetIqn)", level: .error)
         }
@@ -875,7 +875,7 @@ class TargetViewModel: ObservableObject {
         let targetIqn = targets[targetIndex].id
         let lunId = UInt64(lunNumber) ?? 0
 
-        let _ = swiftiscsi_runtime_unmap_lun(runtimeHandle, targetIqn, lunId)
+        let _ = cetusiscsi_runtime_unmap_lun(runtimeHandle, targetIqn, lunId)
         targets[targetIndex].luns.removeAll { $0.id == lunNumber }
         addLog("LUN \(lunNumber) removed from target \(targetId)", level: .info)
     }
@@ -964,7 +964,7 @@ class TargetViewModel: ObservableObject {
 
     func exportLog() -> String {
         return logEntries.map { entry in
-            let timeString = swiftiscsiFormatExportLogTimestamp(entry.timestamp)
+            let timeString = cetusiscsiFormatExportLogTimestamp(entry.timestamp)
             let cat = entry.category.isEmpty ? "" : " [\(entry.category)]"
             let dir = entry.direction.isEmpty ? "" : " \(entry.direction)"
             return "[\(timeString)] \(entry.level.rawValue)\(cat)\(dir) \(entry.message)"
@@ -1009,7 +1009,7 @@ class TargetViewModel: ObservableObject {
             var writeOps: UInt64 = 0
 
             let ok = disks[i].id.withCString { cDiskId in
-                swiftiscsi_runtime_get_disk_stats(handle, cDiskId,
+                cetusiscsi_runtime_get_disk_stats(handle, cDiskId,
                     &bytesRead, &bytesWritten, &readOps, &writeOps)
             }
             if ok {
@@ -1026,7 +1026,7 @@ class TargetViewModel: ObservableObject {
 
             // Session count
             let sessCount = targetIqn.withCString { cIqn in
-                swiftiscsi_runtime_get_session_count(handle, cIqn)
+                cetusiscsi_runtime_get_session_count(handle, cIqn)
             }
             targets[i].activeSessions = Int(sessCount)
 
@@ -1075,7 +1075,7 @@ class TargetViewModel: ObservableObject {
 
         for target in targets {
             let sessCount = target.id.withCString { cIqn in
-                swiftiscsi_runtime_get_session_count(handle, cIqn)
+                cetusiscsi_runtime_get_session_count(handle, cIqn)
             }
             for idx in 0..<sessCount {
                 var nameBuf = [CChar](repeating: 0, count: Int(bufLen))
@@ -1107,7 +1107,7 @@ class TargetViewModel: ObservableObject {
                 var connSec: Double = 0
 
                 let ok = target.id.withCString { cIqn in
-                    swiftiscsi_runtime_get_session_info(handle, cIqn, idx,
+                    cetusiscsi_runtime_get_session_info(handle, cIqn, idx,
                         &nameBuf, bufLen, &addrBuf, bufLen,
                         &port, &bytesRead, &bytesWritten,
                         &cmdCount, &outstandingCmdCount, &isidBuf, 16, &tsih, &sessState,

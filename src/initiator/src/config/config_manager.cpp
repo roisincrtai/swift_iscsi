@@ -24,7 +24,7 @@ namespace {
 constexpr int kConfigVersion = 1;
 
 // On macOS under sandbox, CFFIXED_USER_HOME is the app's container path
-// (e.g. ~/Library/Containers/com.swiftiscsi.initiator/Data).  We use that
+// (e.g. ~/Library/Containers/com.cetuslab.cetusiscsi.initiator/Data).  We use that
 // so the config lands inside the sandbox's Documents subtree, which the
 // app always has POSIX access to.  Outside the sandbox the env var is
 // unset and we fall through to getpwuid / $HOME.
@@ -52,15 +52,15 @@ std::string effectiveHomeDirectory() {
 }
 
 std::filesystem::path preferredConfigDirPath() {
-    return std::filesystem::path(effectiveHomeDirectory()) / "Documents" / "swiftiscsi" / "config";
+    return std::filesystem::path(effectiveHomeDirectory()) / "Documents" / "cetusiscsi" / "config";
 }
 
 std::filesystem::path legacyConfigDirPath() {
     const char* home = std::getenv("HOME");
     if (!home || home[0] == '\0') {
-        return std::filesystem::current_path() / ".swiftiscsi";
+        return std::filesystem::current_path() / ".cetusiscsi";
     }
-    return std::filesystem::path(home) / ".swiftiscsi";
+    return std::filesystem::path(home) / ".cetusiscsi";
 }
 
 std::filesystem::path preferredConfigFilePath() {
@@ -208,7 +208,7 @@ std::string ConfigManager::generateDefaultIQN() {
     iqn << "iqn."
         << (tm.tm_year + 1900)
         << '-' << (tm.tm_mon + 1)
-        << ".com.swiftiscsi:"
+        << ".com.cetuslab:"
         << hostname;
     return iqn.str();
 }

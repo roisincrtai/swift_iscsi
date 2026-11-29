@@ -25,7 +25,7 @@ std::string getHomeDirectory() {
 }
 
 std::string getConfigDirectory() {
-    std::string dir = getHomeDirectory() + "/.swiftiscsi";
+    std::string dir = getHomeDirectory() + "/.cetusiscsi";
     fs::create_directories(dir);
     return dir;
 }

@@ -90,6 +90,6 @@ struct TargetListWidgetView: View {
             }
         }
         .listStyle(.sidebar)
-        .font(swiftiscsiUnifiedListFont)
+        .font(cetusiscsiUnifiedListFont)
     }
 }

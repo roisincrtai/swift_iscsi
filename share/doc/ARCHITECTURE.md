@@ -1,8 +1,8 @@
-# SwiftISCSI Target SwiftUI Architecture
+# CetusISCSI Target SwiftUI Architecture
 
 ## System Overview
 
-The SwiftISCSI Target application is a native macOS SwiftUI application that provides a complete interface for managing iSCSI targets, virtual disks, LUNs, and monitoring active sessions. It replaces the Qt Widgets UI from the original project.
+The CetusISCSI Target application is a native macOS SwiftUI application that provides a complete interface for managing iSCSI targets, virtual disks, LUNs, and monitoring active sessions. It replaces the Qt Widgets UI from the original project.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -40,7 +40,7 @@ The SwiftISCSI Target application is a native macOS SwiftUI application that pro
 **Purpose**: User interface and user interactions
 
 **Components**:
-- SwiftISCSITargetApp: App lifecycle and window setup
+- CetusISCSITargetApp: App lifecycle and window setup
 - ContentView: Main navigation structure (NavigationSplitView)
 - DashboardView: Overview and quick status
 - TargetsView: Target management with split detail view
@@ -422,7 +422,7 @@ Future consideration:
 2. Clone repository
 3. Open project in Xcode
 4. Configure module.modulemap for C++ bridge
-5. Build scheme "SwiftISCSITarget"
+5. Build scheme "CetusISCSITarget"
 6. Distribute as macOS app bundle
 
 ### Code Signing

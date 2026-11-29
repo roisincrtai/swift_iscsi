@@ -1,9 +1,9 @@
-# SwiftISCSI Target SwiftUI - File Index
+# CetusISCSI Target SwiftUI - File Index
 
 ## Quick Navigation
 
 ### Essential Files
-- **SwiftISCSITargetApp.swift** - Start here. App entry point and window setup
+- **CetusISCSITargetApp.swift** - Start here. App entry point and window setup
 - **TargetViewModel.swift** - Core state management. All data flows through here
 - **ContentView.swift** - Main navigation. Routes to different views
 
@@ -30,7 +30,7 @@
 
 ## File Purposes
 
-### SwiftISCSITargetApp.swift
+### CetusISCSITargetApp.swift
 **Size:** 975 B  
 **Purpose:** Application entry point  
 **Contains:**
@@ -47,7 +47,7 @@
 **Key code:**
 ```swift
 @main
-struct SwiftISCSITargetApp: App {
+struct CetusISCSITargetApp: App {
     @StateObject private var viewModel = TargetViewModel()
     
     var body: some Scene {
@@ -515,7 +515,7 @@ func someOperation() {
 | SettingsView.swift | 6.2 KB | 220+ | Configuration form |
 | LogView.swift | 6.0 KB | 200+ | Log viewer |
 | ContentView.swift | 3.0 KB | 100+ | Main navigation |
-| SwiftISCSITargetApp.swift | 975 B | 30+ | App entry point |
+| CetusISCSITargetApp.swift | 975 B | 30+ | App entry point |
 
 **Total: 2,881 lines across 12 files**
 

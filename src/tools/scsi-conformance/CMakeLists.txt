@@ -23,7 +23,7 @@ target_include_directories(scsi-conformance PRIVATE
     ${INITIATOR_DIR}/src
     ${INITIATOR_DIR}/src/iscsi
     ${INITIATOR_DIR}/src/driver_loader/macos
-    ${CMAKE_SOURCE_DIR}/src/driver/macos/SwiftISCSIDext
+    ${CMAKE_SOURCE_DIR}/src/driver/macos/CetusISCSIDext
     ${CMAKE_SOURCE_DIR}/shared
     ${CMAKE_SOURCE_DIR}/shared/iscsi
     ${CMAKE_SOURCE_DIR}/shared/net

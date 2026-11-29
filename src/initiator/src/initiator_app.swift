@@ -31,7 +31,7 @@ struct InitiatorWindowAccessor: NSViewRepresentable {
     }
 }
 
-final class SwiftISCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
+final class CetusISCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
     weak var controller: MainWindowController?
     private let mainWindowCloseDelegate = InitiatorMainWindowCloseDelegate()
     private var configuredWindowNumbers: Set<Int> = []
@@ -99,20 +99,20 @@ final class SwiftISCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
         }
         configuredWindowNumbers.insert(window.windowNumber)
 
-        window.identifier = NSUserInterfaceItemIdentifier("SwiftISCSIInitiatorMainWindow")
+        window.identifier = NSUserInterfaceItemIdentifier("CetusISCSIInitiatorMainWindow")
         window.styleMask.insert([.titled, .closable, .miniaturizable, .resizable])
         window.minSize = NSSize(width: 1100, height: 720)
         window.isMovable = true
         window.isMovableByWindowBackground = true
         window.level = .normal
-        window.setFrameAutosaveName("SwiftISCSIInitiatorMainWindowFrame")
+        window.setFrameAutosaveName("CetusISCSIInitiatorMainWindowFrame")
         if window.delegate !== mainWindowCloseDelegate {
             window.delegate = mainWindowCloseDelegate
         }
     }
 
     func installMainMenu() {
-        let appName = "Swift iSCSI Initiator"
+        let appName = "Cetus iSCSI Initiator"
 
         let mainMenu = NSMenu(title: "MainMenu")
         let appMenuItem = NSMenuItem()
@@ -145,7 +145,7 @@ final class SwiftISCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
 
         var options: [NSApplication.AboutPanelOptionKey: Any] = [
-            .applicationName: "Swift iSCSI Initiator",
+            .applicationName: "Cetus iSCSI Initiator",
             .applicationVersion: version,
             .version: build,
         ]
@@ -176,12 +176,12 @@ final class SwiftISCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct SwiftISCSIInitiatorApp: App {
-    @NSApplicationDelegateAdaptor(SwiftISCSIInitiatorMenuController.self) private var menuController
+struct CetusISCSIInitiatorApp: App {
+    @NSApplicationDelegateAdaptor(CetusISCSIInitiatorMenuController.self) private var menuController
     @StateObject private var controller = MainWindowController()
 
     var body: some Scene {
-        Window("Swift iSCSI Initiator v0.3.0", id: "main") {
+        Window("Cetus iSCSI Initiator v0.3.0", id: "main") {
             ZStack {
                 MainWindowView()
                     .environmentObject(controller)

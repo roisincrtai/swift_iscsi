@@ -11,7 +11,7 @@ import Darwin   // getpwuid / getuid — real login home inside sandbox
 //   - The entire app reads from AppConfig (ViewModel, bridge, etc.).
 //   - Any @Published property change auto-saves to disk (debounced).
 //
-// On-disk file (iscsi_target.json, located at ~/Documents/swiftiscsi/config/)
+// On-disk file (iscsi_target.json, located at ~/Documents/cetusiscsi/config/)
 // is REAL nested JSON written with Foundation's JSONSerialization — the same
 // engine the C++ core uses via NSJSONSerialization in
 // target/src/config/target_config_manager_json.mm.  Both writers produce
@@ -38,12 +38,12 @@ let ISCSI_CONFIG_VERSION = 3
 // `FileManager.default.homeDirectoryForCurrentUser` return the **container
 // path** (~/Library/Containers/<bundle-id>/Data), not /Users/<user>.
 // With the `com.apple.security.files.documents.read-write` entitlement
-// (which SwiftISCSI-Target ships with) the sandbox *does* grant access to the
+// (which CetusISCSI-Target ships with) the sandbox *does* grant access to the
 // real /Users/<user>/Documents — but we still have to compute the path from
 // the real home, which `getpwuid(getuid())->pw_dir` returns even from inside
 // the container.  This is the same trick used by `platform::getHomeDirectory()`
 // in `shared/platform/macos/platform_paths.mm`, so the Swift UI and the C++
-// core resolve to the *same* `/Users/<user>/Documents/swiftiscsi/…` and keep
+// core resolve to the *same* `/Users/<user>/Documents/cetusiscsi/…` and keep
 // writing to the *same* `iscsi_target.json`.
 //
 // Declared at file scope so every type in this file (AppConfig, ConfigFileIO,
@@ -74,15 +74,15 @@ class AppConfig: ObservableObject {
 
     // ── Config file path (matches C++ platform::getConfigFilePath()) ────────
     static var configFilePath: String {
-        return "\(realHomeDirectory)/Documents/swiftiscsi/config/iscsi_target.json"
+        return "\(realHomeDirectory)/Documents/cetusiscsi/config/iscsi_target.json"
     }
 
     private static var defaultVirtualDiskPath: String {
-        return "\(realHomeDirectory)/Documents/swiftiscsi/virtual_disk"
+        return "\(realHomeDirectory)/Documents/cetusiscsi/virtual_disk"
     }
 
     static var defaultLoggingPath: String {
-        return "\(realHomeDirectory)/Documents/swiftiscsi/logs/run.log"
+        return "\(realHomeDirectory)/Documents/cetusiscsi/logs/run.log"
     }
 
     // ── Portal Config ───────────────────────────────────────────────────────
@@ -135,7 +135,7 @@ class AppConfig: ObservableObject {
     // Controls whether the target publishes each IQN as an _iscsi._tcp.local.
     // service instance.  Initiators can then discover targets by browsing
     // instead of typing addresses.  Mirrored into the C++ BonjourPublisher
-    // through the swiftiscsi_runtime_set_bonjour_* bridge entry points and
+    // through the cetusiscsi_runtime_set_bonjour_* bridge entry points and
     // persisted as iscsi.bonjour.{enabled,servicePrefix} in the JSON file.
     @Published var bonjourEnabled: Bool = true
     @Published var bonjourServicePrefix: String = "iSCSI Target"
@@ -144,7 +144,7 @@ class AppConfig: ObservableObject {
     @Published var defaultDiskPath: String = AppConfig.defaultVirtualDiskPath
     @Published var defaultDiskSize: Int = 256
     @Published var defaultDiskSizeUnit: String = "MB"
-    @Published var vendorID: String = "HPiSCSI"
+    @Published var vendorID: String = "CETUS"
     @Published var productID: String = "iSCSI Device"
 
     // ── Logging Config ──────────────────────────────────────────────────────
@@ -253,7 +253,7 @@ class AppConfig: ObservableObject {
         defaultDiskPath = Self.defaultVirtualDiskPath
         defaultDiskSize = 256
         defaultDiskSizeUnit = "MB"
-        vendorID = "HPiSCSI"
+        vendorID = "CETUS"
         productID = "iSCSI Device"
 
         loggingPath = Self.defaultLoggingPath
@@ -439,7 +439,7 @@ struct BonjourSection {
 struct StorageDefaultsSection {
     var defaultVirtualDiskPath: String = ""
     var defaultDiskSizeMB: UInt64 = 256
-    var defaultVendorId: String = "HPiSCSI"
+    var defaultVendorId: String = "CETUS"
     var defaultProductId: String = "iSCSI Device"
 }
 
@@ -779,7 +779,7 @@ enum ConfigFileIO {
         var c = StorageDefaultsSection()
         c.defaultVirtualDiskPath = stringValue(d["defaultVirtualDiskPath"], default: defaultVirtualDiskPath())
         c.defaultDiskSizeMB      = uint64Value(d["defaultDiskSizeMB"],      default: 256)
-        c.defaultVendorId        = stringValue(d["defaultVendorId"],        default: "HPiSCSI")
+        c.defaultVendorId        = stringValue(d["defaultVendorId"],        default: "CETUS")
         c.defaultProductId       = stringValue(d["defaultProductId"],       default: "iSCSI Device")
         return c
     }
@@ -858,7 +858,7 @@ enum ConfigFileIO {
         // Uses the fileprivate `realHomeDirectory` declared near the top of
         // this file (sandbox-safe: getpwuid-based), so the path matches the
         // C++ side's `platform::getDefaultDiskPath()`.
-        return "\(realHomeDirectory)/Documents/swiftiscsi/virtual_disk"
+        return "\(realHomeDirectory)/Documents/cetusiscsi/virtual_disk"
     }
 
     private static func boolValue(_ v: Any?, default def: Bool) -> Bool {

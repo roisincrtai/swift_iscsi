@@ -7,13 +7,13 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>Swift iSCSI Target</string>
+	<string>Cetus iSCSI Target</string>
 	<key>CFBundleIconFile</key>
-	<string>swiftiscsi_target.icns</string>
+	<string>cetusiscsi_target.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.swiftiscsi.target</string>
+	<string>com.cetuslab.cetusiscsi.target</string>
 	<key>CFBundleName</key>
-	<string>Swift iSCSI Target</string>
+	<string>Cetus iSCSI Target</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleSignature</key>
@@ -29,6 +29,6 @@
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Swift iSCSI Target needs local network access to serve iSCSI initiators.</string>
+	<string>Cetus iSCSI Target needs local network access to serve iSCSI initiators.</string>
 </dict>
 </plist>

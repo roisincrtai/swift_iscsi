@@ -3,26 +3,26 @@ import Foundation
 import Combine
 import Darwin
 
-@_silgen_name("swiftiscsi_initiator_runtime_create")
-private func swiftiscsi_initiator_runtime_create() -> UnsafeMutableRawPointer?
-@_silgen_name("swiftiscsi_initiator_runtime_destroy")
-private func swiftiscsi_initiator_runtime_destroy(_ handle: UnsafeMutableRawPointer?)
+@_silgen_name("cetusiscsi_initiator_runtime_create")
+private func cetusiscsi_initiator_runtime_create() -> UnsafeMutableRawPointer?
+@_silgen_name("cetusiscsi_initiator_runtime_destroy")
+private func cetusiscsi_initiator_runtime_destroy(_ handle: UnsafeMutableRawPointer?)
 
-@_silgen_name("swiftiscsi_initiator_set_initiator_name")
-private func swiftiscsi_initiator_set_initiator_name(
+@_silgen_name("cetusiscsi_initiator_set_initiator_name")
+private func cetusiscsi_initiator_set_initiator_name(
     _ handle: UnsafeMutableRawPointer?,
     _ iqn: UnsafePointer<CChar>?
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_get_initiator_name")
-private func swiftiscsi_initiator_get_initiator_name(
+@_silgen_name("cetusiscsi_initiator_get_initiator_name")
+private func cetusiscsi_initiator_get_initiator_name(
     _ handle: UnsafeMutableRawPointer?,
     _ iqnBuf: UnsafeMutablePointer<CChar>?,
     _ iqnBufLen: Int32
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_get_settings")
-private func swiftiscsi_initiator_get_settings(
+@_silgen_name("cetusiscsi_initiator_get_settings")
+private func cetusiscsi_initiator_get_settings(
     _ handle: UnsafeMutableRawPointer?,
     _ iqnBuf: UnsafeMutablePointer<CChar>?,
     _ iqnBufLen: Int32,
@@ -40,8 +40,8 @@ private func swiftiscsi_initiator_get_settings(
     _ retryInterval: UnsafeMutablePointer<Int32>?
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_set_settings")
-private func swiftiscsi_initiator_set_settings(
+@_silgen_name("cetusiscsi_initiator_set_settings")
+private func cetusiscsi_initiator_set_settings(
     _ handle: UnsafeMutableRawPointer?,
     _ iqn: UnsafePointer<CChar>?,
     _ maxRecvDataSegmentLength: UInt32,
@@ -58,8 +58,8 @@ private func swiftiscsi_initiator_set_settings(
     _ retryInterval: Int32
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_discover_targets")
-private func swiftiscsi_initiator_discover_targets(
+@_silgen_name("cetusiscsi_initiator_discover_targets")
+private func cetusiscsi_initiator_discover_targets(
     _ handle: UnsafeMutableRawPointer?,
     _ host: UnsafePointer<CChar>?,
     _ port: UInt16,
@@ -72,13 +72,13 @@ private func swiftiscsi_initiator_discover_targets(
     _ mutualChapSecret: UnsafePointer<CChar>?
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_get_discovered_target_count")
-private func swiftiscsi_initiator_get_discovered_target_count(
+@_silgen_name("cetusiscsi_initiator_get_discovered_target_count")
+private func cetusiscsi_initiator_get_discovered_target_count(
     _ handle: UnsafeMutableRawPointer?
 ) -> Int32
 
-@_silgen_name("swiftiscsi_initiator_get_discovered_target_info")
-private func swiftiscsi_initiator_get_discovered_target_info(
+@_silgen_name("cetusiscsi_initiator_get_discovered_target_info")
+private func cetusiscsi_initiator_get_discovered_target_info(
     _ handle: UnsafeMutableRawPointer?,
     _ index: Int32,
     _ targetNameBuf: UnsafeMutablePointer<CChar>?,
@@ -90,8 +90,8 @@ private func swiftiscsi_initiator_get_discovered_target_info(
     _ portalGroupBufLen: Int32
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_connect_target")
-private func swiftiscsi_initiator_connect_target(
+@_silgen_name("cetusiscsi_initiator_connect_target")
+private func cetusiscsi_initiator_connect_target(
     _ handle: UnsafeMutableRawPointer?,
     _ targetName: UnsafePointer<CChar>?,
     _ portalAddress: UnsafePointer<CChar>?,
@@ -105,34 +105,34 @@ private func swiftiscsi_initiator_connect_target(
     _ mutualChapSecret: UnsafePointer<CChar>?
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_disconnect_target")
-private func swiftiscsi_initiator_disconnect_target(
+@_silgen_name("cetusiscsi_initiator_disconnect_target")
+private func cetusiscsi_initiator_disconnect_target(
     _ handle: UnsafeMutableRawPointer?,
     _ targetName: UnsafePointer<CChar>?
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_cleanup_for_driver_uninstall")
-private func swiftiscsi_initiator_cleanup_for_driver_uninstall(
+@_silgen_name("cetusiscsi_initiator_cleanup_for_driver_uninstall")
+private func cetusiscsi_initiator_cleanup_for_driver_uninstall(
     _ handle: UnsafeMutableRawPointer?
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_clear_discovered_targets")
-private func swiftiscsi_initiator_clear_discovered_targets(
+@_silgen_name("cetusiscsi_initiator_clear_discovered_targets")
+private func cetusiscsi_initiator_clear_discovered_targets(
     _ handle: UnsafeMutableRawPointer?
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_reset_to_defaults")
-private func swiftiscsi_initiator_reset_to_defaults(
+@_silgen_name("cetusiscsi_initiator_reset_to_defaults")
+private func cetusiscsi_initiator_reset_to_defaults(
     _ handle: UnsafeMutableRawPointer?
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_get_session_count")
-private func swiftiscsi_initiator_get_session_count(
+@_silgen_name("cetusiscsi_initiator_get_session_count")
+private func cetusiscsi_initiator_get_session_count(
     _ handle: UnsafeMutableRawPointer?
 ) -> Int32
 
-@_silgen_name("swiftiscsi_initiator_get_session_info")
-private func swiftiscsi_initiator_get_session_info(
+@_silgen_name("cetusiscsi_initiator_get_session_info")
+private func cetusiscsi_initiator_get_session_info(
     _ handle: UnsafeMutableRawPointer?,
     _ index: Int32,
     _ targetNameBuf: UnsafeMutablePointer<CChar>?,
@@ -152,21 +152,21 @@ private func swiftiscsi_initiator_get_session_info(
     _ writeOps: UnsafeMutablePointer<UInt64>?
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_get_last_error")
-private func swiftiscsi_initiator_get_last_error(
+@_silgen_name("cetusiscsi_initiator_get_last_error")
+private func cetusiscsi_initiator_get_last_error(
     _ handle: UnsafeMutableRawPointer?,
     _ errorBuf: UnsafeMutablePointer<CChar>?,
     _ errorBufLen: Int32
 ) -> Bool
 
-@_silgen_name("swiftiscsi_initiator_set_log_callback")
-private func swiftiscsi_initiator_set_log_callback(
+@_silgen_name("cetusiscsi_initiator_set_log_callback")
+private func cetusiscsi_initiator_set_log_callback(
     _ handle: UnsafeMutableRawPointer?,
     _ callback: (@convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void)?
 )
 
-@_silgen_name("swiftiscsi_initiator_get_vhba_stats")
-private func swiftiscsi_initiator_get_vhba_stats(
+@_silgen_name("cetusiscsi_initiator_get_vhba_stats")
+private func cetusiscsi_initiator_get_vhba_stats(
     _ handle: UnsafeMutableRawPointer?,
     /* identity / capacity */
     _ outVersion: UnsafeMutablePointer<UInt32>?,
@@ -198,8 +198,8 @@ private func swiftiscsi_initiator_get_vhba_stats(
 ) -> Bool
 
 /// Single snapshot of the DEXT VHBA stats block.  Mirrors the C
-/// struct SwiftISCSIDextVhbaStatsSnapshot field-by-field.  Read
-/// atomically on the DEXT side via the kSwiftISCSIDextGetVhbaStats
+/// struct CetusISCSIDextVhbaStatsSnapshot field-by-field.  Read
+/// atomically on the DEXT side via the kCetusISCSIDextGetVhbaStats
 /// selector — UI sampling does NOT block the I/O hot path.
 ///
 /// `connected = false` means no DEXT bridge is currently connected;
@@ -249,9 +249,9 @@ struct DextDriverStats: Equatable {
     }
 }
 
-let swiftiscsiUnifiedListFont = Font.system(size: 12)
+let cetusiscsiUnifiedListFont = Font.system(size: 12)
 
-func swiftiscsiIsValidIPAddress(_ text: String) -> Bool {
+func cetusiscsiIsValidIPAddress(_ text: String) -> Bool {
     let host = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if host.isEmpty {
         return false
@@ -389,7 +389,7 @@ final class MainWindowController: ObservableObject {
     // The live browser.  Owned by the controller so there is one per app.
     let bonjourBrowser = BonjourBrowser()
 
-    static let bonjourEnabledDefaultsKey = "swiftiscsi.initiator.bonjourEnabled"
+    static let bonjourEnabledDefaultsKey = "cetusiscsi.initiator.bonjourEnabled"
 
     private static func loadPersistedBonjourEnabled() -> Bool {
         if UserDefaults.standard.object(forKey: bonjourEnabledDefaultsKey) == nil {
@@ -443,7 +443,7 @@ final class MainWindowController: ObservableObject {
         }
     }
 
-    static let refreshIntervalDefaultsKey = "swiftiscsi.initiator.refreshIntervalMs"
+    static let refreshIntervalDefaultsKey = "cetusiscsi.initiator.refreshIntervalMs"
 
     static func normalizeRefreshIntervalMs(_ value: Int) -> Int {
         // Range [100, 2000] ms, step 100 ms.  Default is 1000 ms (1 sec).
@@ -567,7 +567,7 @@ final class MainWindowController: ObservableObject {
     }
 
     private let runtime: UnsafeMutableRawPointer?
-    private let runtimeQueue = DispatchQueue(label: "com.swiftiscsi.initiator.runtime")
+    private let runtimeQueue = DispatchQueue(label: "com.cetuslab.cetusiscsi.initiator.runtime")
     private let dextLoader = DextLoader()
     private var refreshTimer: Timer?
     private var previousSample: AggregateSample?
@@ -577,7 +577,7 @@ final class MainWindowController: ObservableObject {
     // ── Auto-save machinery ─────────────────────────────────────────────────
     //
     // Every settings @Published change debounces for 500 ms and then
-    // silently calls `swiftiscsi_initiator_set_settings` (the same C entry
+    // silently calls `cetusiscsi_initiator_set_settings` (the same C entry
     // point the old Apply Changes button used).
     //
     // Subscription is installed lazily INSIDE
@@ -594,14 +594,14 @@ final class MainWindowController: ObservableObject {
     @Published var confirmResetToDefaults: Bool = false
 
     init() {
-        runtime = swiftiscsi_initiator_runtime_create()
+        runtime = cetusiscsi_initiator_runtime_create()
         driverBundleIdentifier = DextLoader.bundleIdentifier()
 
         MainWindowController.sharedLogCallback = { [weak self] level, text in
             self?.appendLog(level: level, message: text)
         }
 
-        swiftiscsi_initiator_set_log_callback(runtime) { level, category, direction, message in
+        cetusiscsi_initiator_set_log_callback(runtime) { level, category, direction, message in
             let lvl = level.flatMap({ String(cString: $0) }) ?? "INFO"
             let cat = category.flatMap({ String(cString: $0) }) ?? ""
             let dir = direction.flatMap({ String(cString: $0) }) ?? ""
@@ -634,9 +634,9 @@ final class MainWindowController: ObservableObject {
         bonjourBrowser.stop()
         MainWindowController.sharedLogCallback = nil
         runtimeQueue.sync {
-            swiftiscsi_initiator_set_log_callback(runtime, nil)
-            _ = swiftiscsi_initiator_cleanup_for_driver_uninstall(runtime)
-            swiftiscsi_initiator_runtime_destroy(runtime)
+            cetusiscsi_initiator_set_log_callback(runtime, nil)
+            _ = cetusiscsi_initiator_cleanup_for_driver_uninstall(runtime)
+            cetusiscsi_initiator_runtime_destroy(runtime)
         }
     }
 
@@ -665,7 +665,7 @@ final class MainWindowController: ObservableObject {
         refreshTimer?.invalidate()
         refreshTimer = nil
         runtimeQueue.sync {
-            _ = swiftiscsi_initiator_cleanup_for_driver_uninstall(runtime)
+            _ = cetusiscsi_initiator_cleanup_for_driver_uninstall(runtime)
         }
         clearRuntimeStateForDriverRemoval()
     }
@@ -759,7 +759,7 @@ final class MainWindowController: ObservableObject {
             guard let self else { return }
 
             let ok: Bool = iqn.withCString { ptr in
-                swiftiscsi_initiator_set_settings(
+                cetusiscsi_initiator_set_settings(
                     self.runtime,
                     ptr,
                     UInt32(maxRecvKB * 1024),
@@ -810,7 +810,7 @@ final class MainWindowController: ObservableObject {
             appendLog(level: "WARN", message: lastErrorText)
             return
         }
-        guard swiftiscsiIsValidIPAddress(host) else {
+        guard cetusiscsiIsValidIPAddress(host) else {
             lastErrorText = "Discovery host must be a valid IPv4 or IPv6 address"
             appendLog(level: "WARN", message: lastErrorText)
             return
@@ -836,7 +836,7 @@ final class MainWindowController: ObservableObject {
                     chapPass.withCString { chapPassPtr in
                         mutualUser.withCString { mutualUserPtr in
                             mutualPass.withCString { mutualPassPtr in
-                                swiftiscsi_initiator_discover_targets(
+                                cetusiscsi_initiator_discover_targets(
                                     self.runtime,
                                     hostPtr,
                                     port,
@@ -929,7 +929,7 @@ final class MainWindowController: ObservableObject {
                         chapPass.withCString { chapPassPtr in
                             mutualUser.withCString { mutualUserPtr in
                                 mutualPass.withCString { mutualPassPtr in
-                                    swiftiscsi_initiator_connect_target(
+                                    cetusiscsi_initiator_connect_target(
                                         self.runtime,
                                         targetPtr,
                                         addrPtr,
@@ -989,7 +989,7 @@ final class MainWindowController: ObservableObject {
             guard let self else { return }
 
             let ok: Bool = targetName.withCString { ptr in
-                swiftiscsi_initiator_disconnect_target(self.runtime, ptr)
+                cetusiscsi_initiator_disconnect_target(self.runtime, ptr)
             }
 
             let updatedSessions = self.readSessionsUnsafe()
@@ -1089,7 +1089,7 @@ final class MainWindowController: ObservableObject {
             var cmpWaiters: UInt32 = 0
             var cmpEpoch: UInt32 = 0
 
-            let ok = swiftiscsi_initiator_get_vhba_stats(
+            let ok = cetusiscsi_initiator_get_vhba_stats(
                 runtime,
                 &version, &subCap, &cmpCap, &tgtCount,
                 &scsiFromFw, &scsiCompleted, &scsiRejected,
@@ -1146,7 +1146,7 @@ final class MainWindowController: ObservableObject {
         runtimeQueue.async { [weak self] in
             guard let self else { return }
 
-            let ok = swiftiscsi_initiator_clear_discovered_targets(self.runtime)
+            let ok = cetusiscsi_initiator_clear_discovered_targets(self.runtime)
             let errorText = ok ? "" : self.readLastErrorUnsafe()
             let discovered = self.readDiscoveredTargetsUnsafe()
 
@@ -1185,7 +1185,7 @@ final class MainWindowController: ObservableObject {
 
     func exportProtocolLog() -> String {
         logs.map { entry in
-            let timeString = swiftiscsiFormatExportLogTimestamp(entry.timestamp)
+            let timeString = cetusiscsiFormatExportLogTimestamp(entry.timestamp)
             return "[\(timeString)] [\(entry.level)] \(entry.message)"
         }.joined(separator: "\n")
     }
@@ -1203,7 +1203,7 @@ final class MainWindowController: ObservableObject {
             uninstallInProgress = true
             runtimeQueue.async { [weak self] in
                 guard let self else { return }
-                let cleanupOK = swiftiscsi_initiator_cleanup_for_driver_uninstall(self.runtime)
+                let cleanupOK = cetusiscsi_initiator_cleanup_for_driver_uninstall(self.runtime)
                 let cleanupError = cleanupOK ? "" : self.readLastErrorUnsafe()
                 DispatchQueue.main.async {
                     self.clearRuntimeStateForDriverRemoval()
@@ -1290,7 +1290,7 @@ final class MainWindowController: ObservableObject {
         runtimeQueue.async { [weak self] in
             guard let self else { return }
 
-            let cleanupOK = swiftiscsi_initiator_cleanup_for_driver_uninstall(self.runtime)
+            let cleanupOK = cetusiscsi_initiator_cleanup_for_driver_uninstall(self.runtime)
             let cleanupError = cleanupOK ? "" : self.readLastErrorUnsafe()
 
             DispatchQueue.main.async {
@@ -1402,7 +1402,7 @@ final class MainWindowController: ObservableObject {
             var retryInterval: Int32 = 5
 
             let ok = iqnBuf.withUnsafeMutableBufferPointer { iqnPtr in
-                swiftiscsi_initiator_get_settings(
+                cetusiscsi_initiator_get_settings(
                     runtime,
                     iqnPtr.baseAddress,
                     Int32(iqnPtr.count),
@@ -1423,7 +1423,7 @@ final class MainWindowController: ObservableObject {
 
             if !ok {
                 guard let name = readCStringUnsafe(maxLen: 512, invoke: { ptr, len in
-                    swiftiscsi_initiator_get_initiator_name(runtime, ptr, len)
+                    cetusiscsi_initiator_get_initiator_name(runtime, ptr, len)
                 }) else {
                     return
                 }
@@ -1538,7 +1538,7 @@ final class MainWindowController: ObservableObject {
         runtimeQueue.async { [weak self] in
             guard let self else { return }
             _ = iqn.withCString { ptr in
-                swiftiscsi_initiator_set_settings(
+                cetusiscsi_initiator_set_settings(
                     self.runtime,
                     ptr,
                     UInt32(maxRecvKB * 1024),
@@ -1558,7 +1558,7 @@ final class MainWindowController: ObservableObject {
     /// Reset to Defaults — destructive.  Mirrors target-side
     /// `AppConfig.resetToDefaults` in spirit, but the initiator's reset
     /// also tears down every connected session via
-    /// `swiftiscsi_initiator_reset_to_defaults` (disconnect-all +
+    /// `cetusiscsi_initiator_reset_to_defaults` (disconnect-all +
     /// remove-all targets).  After the C++ side rebuilds the in-memory
     /// config we re-seed the @Published surface via
     /// `loadSettingsFromRuntime()`, which in turn re-arms the auto-save
@@ -1577,7 +1577,7 @@ final class MainWindowController: ObservableObject {
         runtimeQueue.async { [weak self] in
             guard let self else { return }
 
-            let ok = swiftiscsi_initiator_reset_to_defaults(self.runtime)
+            let ok = cetusiscsi_initiator_reset_to_defaults(self.runtime)
             let errorText = ok ? "" : self.readLastErrorUnsafe()
 
             DispatchQueue.main.async {
@@ -1609,7 +1609,7 @@ final class MainWindowController: ObservableObject {
             return []
         }
 
-        let count = max(0, Int(swiftiscsi_initiator_get_discovered_target_count(runtime)))
+        let count = max(0, Int(cetusiscsi_initiator_get_discovered_target_count(runtime)))
         var result: [InitiatorDiscoveredTarget] = []
         result.reserveCapacity(count)
 
@@ -1622,7 +1622,7 @@ final class MainWindowController: ObservableObject {
             let ok = targetNameBuf.withUnsafeMutableBufferPointer { targetPtr in
                 portalAddressBuf.withUnsafeMutableBufferPointer { addressPtr in
                     portalGroupBuf.withUnsafeMutableBufferPointer { groupPtr in
-                        swiftiscsi_initiator_get_discovered_target_info(
+                        cetusiscsi_initiator_get_discovered_target_info(
                             runtime,
                             Int32(idx),
                             targetPtr.baseAddress,
@@ -1665,7 +1665,7 @@ final class MainWindowController: ObservableObject {
             return []
         }
 
-        let count = max(0, Int(swiftiscsi_initiator_get_session_count(runtime)))
+        let count = max(0, Int(cetusiscsi_initiator_get_session_count(runtime)))
         var result: [InitiatorSession] = []
         result.reserveCapacity(count)
 
@@ -1687,7 +1687,7 @@ final class MainWindowController: ObservableObject {
             let ok = targetNameBuf.withUnsafeMutableBufferPointer { targetPtr in
                 portalAddressBuf.withUnsafeMutableBufferPointer { addressPtr in
                     stateBuf.withUnsafeMutableBufferPointer { statePtr in
-                        swiftiscsi_initiator_get_session_info(
+                        cetusiscsi_initiator_get_session_info(
                             runtime,
                             Int32(idx),
                             targetPtr.baseAddress,
@@ -1753,7 +1753,7 @@ final class MainWindowController: ObservableObject {
 
     private func readLastErrorUnsafe() -> String {
         guard let s = readCStringUnsafe(maxLen: 512, invoke: { ptr, len in
-            swiftiscsi_initiator_get_last_error(runtime, ptr, len)
+            cetusiscsi_initiator_get_last_error(runtime, ptr, len)
         }) else {
             return ""
         }
@@ -2012,7 +2012,7 @@ private struct TargetDetailView: View {
                             SessionFieldRow(key: "Portal Group",
                                             value: target.portalGroup.isEmpty ? "-" : target.portalGroup)
                         }
-                        .font(swiftiscsiUnifiedListFont)
+                        .font(cetusiscsiUnifiedListFont)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
@@ -2031,7 +2031,7 @@ private struct TargetDetailView: View {
                                 SessionFieldRow(key: "Active Tasks",
                                                 value: "\(session.activeTaskCount)")
                             }
-                            .font(swiftiscsiUnifiedListFont)
+                            .font(cetusiscsiUnifiedListFont)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
 
@@ -2050,7 +2050,7 @@ private struct TargetDetailView: View {
                                 SessionFieldRow(key: "Bytes Written",
                                                 value: formatBytes(session.bytesWritten))
                             }
-                            .font(swiftiscsiUnifiedListFont)
+                            .font(cetusiscsiUnifiedListFont)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -2084,12 +2084,12 @@ private struct MainStatusBarView: View {
     var body: some View {
         HStack {
             Text(controller.statusText)
-                .font(swiftiscsiUnifiedListFont)
+                .font(cetusiscsiUnifiedListFont)
             Spacer()
             Text("Targets: \(controller.discoveredTargets.count)")
-                .font(swiftiscsiUnifiedListFont)
+                .font(cetusiscsiUnifiedListFont)
             Text("Sessions: \(controller.sessions.count)")
-                .font(swiftiscsiUnifiedListFont)
+                .font(cetusiscsiUnifiedListFont)
                 .padding(.leading, 10)
         }
         .padding(.horizontal, 10)

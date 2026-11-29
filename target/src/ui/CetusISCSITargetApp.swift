@@ -30,7 +30,7 @@ struct WindowAccessor: NSViewRepresentable {
     }
 }
 
-final class SwiftISCSIMenuController: NSObject, NSApplicationDelegate {
+final class CetusISCSIMenuController: NSObject, NSApplicationDelegate {
     weak var viewModel: TargetViewModel?
     private let mainWindowCloseDelegate = MainWindowCloseDelegate()
 
@@ -43,14 +43,14 @@ final class SwiftISCSIMenuController: NSObject, NSApplicationDelegate {
     }
 
     func configureMainWindow(_ window: NSWindow) {
-        window.identifier = NSUserInterfaceItemIdentifier("SwiftISCSIMainWindow")
+        window.identifier = NSUserInterfaceItemIdentifier("CetusISCSIMainWindow")
         if window.delegate !== mainWindowCloseDelegate {
             window.delegate = mainWindowCloseDelegate
         }
     }
 
     func installMinimalMainMenu() {
-        let appName = "Swift iSCSI Target"
+        let appName = "Cetus iSCSI Target"
 
         let mainMenu = NSMenu(title: "MainMenu")
         let appMenuItem = NSMenuItem()
@@ -84,7 +84,7 @@ final class SwiftISCSIMenuController: NSObject, NSApplicationDelegate {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
 
         var options: [NSApplication.AboutPanelOptionKey: Any] = [
-            .applicationName: "Swift iSCSI Target",
+            .applicationName: "Cetus iSCSI Target",
             .applicationVersion: version,
             .version: build,
         ]
@@ -115,12 +115,12 @@ final class SwiftISCSIMenuController: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct SwiftISCSITargetApp: App {
-    @NSApplicationDelegateAdaptor(SwiftISCSIMenuController.self) private var menuController
+struct CetusISCSITargetApp: App {
+    @NSApplicationDelegateAdaptor(CetusISCSIMenuController.self) private var menuController
     @StateObject private var viewModel = TargetViewModel()
 
     var body: some Scene {
-        Window("Swift iSCSI Target v0.3.0", id: "main") {
+        Window("Cetus iSCSI Target v0.3.0", id: "main") {
             ZStack {
                 ContentView()
                     .environmentObject(viewModel)

@@ -1,4 +1,4 @@
-HPiSCSI — Proprietary License
+Cetus iSCSI — Proprietary License
 
 Copyright (c) 2024-2026 roisincrtai. All rights reserved.
 

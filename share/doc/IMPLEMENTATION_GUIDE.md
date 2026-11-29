@@ -1,4 +1,4 @@
-# SwiftISCSI Target SwiftUI - Implementation Guide
+# CetusISCSI Target SwiftUI - Implementation Guide
 
 ## Quick Start
 
@@ -9,16 +9,16 @@
 xcode-select --install
 
 # Build the target application
-xcodebuild -scheme SwiftISCSITarget -configuration Release
+xcodebuild -scheme CetusISCSITarget -configuration Release
 
 # Run in development
-xcodebuild -scheme SwiftISCSITarget -configuration Debug
+xcodebuild -scheme CetusISCSITarget -configuration Debug
 ```
 
 ### Project Structure
 
 The SwiftUI application consists of:
-- **1 App entry point** (SwiftISCSITargetApp.swift)
+- **1 App entry point** (CetusISCSITargetApp.swift)
 - **1 ViewModel** (TargetViewModel.swift)
 - **8 Content Views** (various views)
 - **3 Sheet Dialogs** (create operations)
@@ -28,7 +28,7 @@ Total: **12 Swift files**, ~2,900 lines of code
 ## Architecture Quick Reference
 
 ```
-SwiftISCSITargetApp (entry point)
+CetusISCSITargetApp (entry point)
     ├── TargetViewModel (ObservableObject)
     │   ├── @Published targets: [IscsiTarget]
     │   ├── @Published disks: [IscsiDisk]

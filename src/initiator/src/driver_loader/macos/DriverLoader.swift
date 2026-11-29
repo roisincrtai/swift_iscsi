@@ -49,11 +49,11 @@ private func detectDextBundleIdentifier() -> String {
         return "\(appBundleID).dext.vhba"
     }
 
-    return "com.swiftiscsi.initiator.dext.vhba"
+    return "com.cetuslab.cetusiscsi.initiator.dext.vhba"
 }
 
 private func isDextLoadedService() -> Bool {
-    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("SwiftISCSIDextVHBA"))
+    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("CetusISCSIDextVHBA"))
     if service == IO_OBJECT_NULL {
         return false
     }
@@ -194,7 +194,7 @@ private func appBundleName() -> String {
     if !name.isEmpty {
         return name
     }
-    return "Swift iSCSI Initiator.app"
+    return "Cetus iSCSI Initiator.app"
 }
 
 private func appContainsDext() -> Bool {
@@ -309,7 +309,7 @@ public enum AppRelocator {
             alert.messageText = "Move to Applications?"
             alert.informativeText =
                 """
-                Swift iSCSI Initiator needs to be in /Applications to install the DriverKit extension (DEXT).
+                Cetus iSCSI Initiator needs to be in /Applications to install the DriverKit extension (DEXT).
 
                 This is a macOS security requirement for system extensions.
                 """
