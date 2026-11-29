@@ -714,6 +714,7 @@ final class MainWindowController: ObservableObject {
         }
 
         chapEnabled = false
+        mutualChapEnabled = false
         discoverTargets()
     }
 

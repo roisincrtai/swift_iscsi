@@ -105,7 +105,7 @@ struct BonjourSidebarSubtree: View {
                                 .foregroundStyle(.secondary)
                         }
                     } icon: {
-                        Image(systemName: t.authRequired ? "lock.badge.person.crop" : "dot.radiowaves.left.and.right")
+                        Image(systemName: t.authRequired ? "lock.fill" : "dot.radiowaves.left.and.right")
                     }
                     .tag(MainWindowTreeItem.bonjourTarget(id: t.id))
                     .background(

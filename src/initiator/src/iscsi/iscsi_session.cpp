@@ -1841,7 +1841,10 @@ void IscsiSession::sendSecurityNegotiation() {
     }
 
     if (m_authCreds.chapEnabled) {
-        params["AuthMethod"] = "CHAP";
+        // Discovery sessions also accept None: most targets do not
+        // authenticate SendTargets, and the credentials are for the targets
+        // found.  Normal sessions insist on CHAP.
+        params["AuthMethod"] = (m_sessionType == SessionType::Discovery) ? "CHAP,None" : "CHAP";
         params["CHAP_A"] = "5";
     } else {
         params["AuthMethod"] = "None";
@@ -1960,9 +1963,17 @@ void IscsiSession::processLoginResponse(const IscsiPdu& pdu) {
         const auto authMethodIt = params.find("AuthMethod");
         const bool authNone = (authMethodIt != params.end() && iequals(authMethodIt->second, "None"));
 
+        const bool discovery = (m_sessionType == SessionType::Discovery);
+        if (m_authCreds.chapEnabled && authNone && !discovery) {
+            // We offered only CHAP; a target may not choose None.
+            IscsiLogger::instance()->error("Login", "Target did not accept CHAP authentication");
+            failLogin("Target did not accept CHAP authentication");
+            return;
+        }
+
         // Mutual CHAP: the target must answer our challenge before we go on.
         if (m_authCreds.chapEnabled && m_authCreds.mutualChapEnabled
-            && (authNone || pdu.transitBit())) {
+            && !(discovery && authNone) && (authNone || pdu.transitBit())) {
             auto nameIt = params.find("CHAP_N");
             auto respIt = params.find("CHAP_R");
             bool targetOk = false;
