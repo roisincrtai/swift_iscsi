@@ -4,7 +4,7 @@ import SwiftUI
  * Aggregate performance dashboard for the initiator's root "iSCSI Initiator"
  * tree node and for discovered-target / portal selections.
  *
- * Layout mirrors target/src/ui/TargetsDashboardView.swift (2026-04-23):
+ * Layout mirrors target/src/ui/TargetsDashboardView.swift:
  *   Performance GroupBox (2x2 grid, Qt-style spacing = 4):
  *     Row 0: Read IOPS   (ops/s) | Read Throughput  (MB/s)
  *     Row 1: Write IOPS  (ops/s) | Write Throughput (MB/s)

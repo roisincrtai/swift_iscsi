@@ -1526,10 +1526,10 @@ void IscsiTargetSession::processScsiInquiry(const IscsiPdu& pdu, uint64_t lun) {
         // AND VPD) must return PERIPHERAL QUALIFIER=011b ("not capable of
         // supporting a peripheral device") + PERIPHERAL DEVICE TYPE=1Fh.
         //
-        // 2026-04-25 fix: previously we returned CHECK_CONDITION 05/25/00 for
-        // VPD INQUIRY here, which causes macOS to retry the same probe 4-5
+        // Returning CHECK_CONDITION 05/25/00 for
+        // VPD INQUIRY here causes macOS to retry the same probe 4-5
         // times before falling back to standard INQUIRY (because macOS treats
-        // a CHECK_CONDITION on enumeration as potentially transient).  Now we
+        // a CHECK_CONDITION on enumeration as potentially transient).  We
         // return a minimal but valid VPD-page header with PQ=3 PDT=0x1F so
         // macOS sees "no LU here" definitively on the first try.
         // Linux tgt and FreeBSD iscsid both behave this way.
@@ -1611,8 +1611,8 @@ void IscsiTargetSession::processScsiInquiry(const IscsiPdu& pdu, uint64_t lun) {
         // ================================================================
         switch (pageCode) {
         case 0x00: {
-            // Supported VPD Pages — directory.  2026-04-25: extended from
-            // 4 → 7 entries.  macOS and Linux both probe these on attach;
+            // Supported VPD Pages — directory.
+            // macOS and Linux both probe these on attach;
             // omitting any of them prompts CHECK_CONDITION → re-probe loops
             // and noisy logs.
             ByteArray response(11, 0);

@@ -66,8 +66,7 @@ SwiftISCSIDEXTVHBAPendingMgmtCmd::~SwiftISCSIDEXTVHBAPendingMgmtCmd()
 /* ------------------------------------------------------------------ */
 
 /*
- * 2026-05-09 single-work-queue refactor: SwiftISCSIDextTarget no longer
- * carries a per-target lock.  ALL pending-map mutations + state
+ * SwiftISCSIDextTarget carries no per-target lock.  ALL pending-map mutations + state
  * transitions are serialised by the VHBA's work queue — see the
  * "No locks — single-work-queue serialisation" comment block in
  * SwiftISCSIDextInternal.h for the architectural rationale.
@@ -98,7 +97,7 @@ SwiftISCSIDextTarget::SwiftISCSIDextTarget()
  * caller's contract is that BOTH pending maps are empty at this point — the
  * drain step in userRemoveTarget / Stop_Impl is what makes that true.
  *
- * Architecture-review fix #10: log loudly if the contract is violated.
+ * Log loudly if the contract is violated.
  * An empty map at delete time is the only correct state; non-empty
  * means a drain path was skipped or had a bug, and silently letting
  * unique_ptr dtors run masks the underlying logic error (and may

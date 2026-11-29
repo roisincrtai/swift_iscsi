@@ -547,8 +547,7 @@ void IscsiSession::executeScsiCommand(const ByteArray& cdb,
 
     if (!commandScheduled) {
         if (commandQueuedForWindow) {
-            /* 2026-04-25 (Plan C diagnostic) — promoted from silenced/info
-             * to warn.  The CmdSN window closes only when the target's
+            /* Logged at warn.  The CmdSN window closes only when the target's
              * MaxCmdSN advertisement falls behind the initiator's CmdSN
              * counter — i.e. the target is processing commands slower
              * than we're issuing them.  Under fio multi-job small-block
@@ -2020,7 +2019,7 @@ void IscsiSession::handleScsiResponse(const IscsiPdu& pdu) {
             scsiStatus == 0 ? "" : " *** NON-GOOD STATUS ***");
         // [hot-path silenced] IscsiLogger::instance()->info("SCSI", buf);
 
-        /* 2026-04-25 (Plan C diagnostic) — surface the rare cliff signals.
+        /* Diagnostic — surface the rare failure signals.
          *
          *   response != 0     : iSCSI Service Response is anything other
          *                       than TASK_COMPLETE — the target reported
@@ -2087,7 +2086,7 @@ void IscsiSession::handleScsiResponse(const IscsiPdu& pdu) {
 
             if (pdu.hasSenseData()) {
                 /*
-                 * 2026-04-25 sense-data parsing fix.
+                 * Sense-data parsing.
                  *
                  * IscsiPdu::getSenseData() returns the SCSI Response PDU's
                  * full data segment as-is.  Per RFC 7143 §11.4.7.1 that

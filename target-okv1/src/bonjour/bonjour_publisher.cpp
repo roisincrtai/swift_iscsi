@@ -170,7 +170,7 @@ bool BonjourPublisher::start() {
         return false;
     }
     /*
-     * 2026-04-24: refuse to start a second runloop when a previous one
+     * Refuse to start a second runloop when a previous one
      * was detached but never exited.  See `m_runloopOrphaned` comment.
      * The user will see Bonjour stop advertising; an app restart is the
      * recommended remedy.
@@ -405,10 +405,10 @@ static void DNSSD_API registerReplyCallback(DNSServiceRef /*sdRef*/,
 }
 
 /*
- * `registerEntryLocked` was removed 2026-04-24: the runloop now calls
+ * There is no `registerEntryLocked`: the runloop calls
  * DNSServiceRegister inline on a pre-snapshotted copy of the Entry so the
  * potentially-blocking XPC call never holds `m_mutex`.  See
- * `runloopThreadMain` for the replacement register path.
+ * `runloopThreadMain` for the register path.
  */
 
 void BonjourPublisher::deregisterEntryLocked(Entry& entry) {
@@ -435,7 +435,7 @@ void BonjourPublisher::runloopThreadMain() {
          * 1. Register any entries queued by publishTarget/setEnabled/
          *    setServicePrefix on other threads.
          *
-         *    IMPORTANT (2026-04-24): DNSServiceRegister MUST NOT be called
+         *    IMPORTANT: DNSServiceRegister MUST NOT be called
          *    under `m_mutex`.  On sandboxed macOS the first call of the
          *    process can block for seconds on mDNSResponder XPC setup or
          *    the Local Network privacy prompt — and any caller that tries

@@ -147,7 +147,7 @@ public:
      *
      * Returns true on success.  Returns false (and zero-initialises
      * `*out`) if the bridge is not connected to the DEXT, or if the
-     * IPC selector fails.  Added 2026-04-27 for the Settings UI driver
+     * IPC selector fails.  Used by the Settings UI driver
      * stats section.
      */
     bool getVhbaStats(SwiftISCSIDextVhbaStatsSnapshot *out) const;
@@ -324,9 +324,7 @@ private:
     IONotificationPortRef m_taskMgmtNotifyPort;
     dispatch_queue_t      m_ipcQueue;     /* serial; both notify ports
                                             * share it; SCSI callback
-                                            * runs INLINE on this queue
-                                            * post-2026-05-09 single-
-                                            * thread refactor */
+                                            * runs INLINE on this queue */
     dispatch_queue_t      m_cleanupQueue; /* serial; map/unmap cleanup
                                             * + deferred completeScsiCmd
                                             * for failure paths (must
@@ -383,7 +381,7 @@ private:
     mutable std::mutex                        m_slotMapMutex;
 
     /*
-     * In-flight task context cache (2026-04-26 enhancement).
+     * In-flight task context cache.
      *
      * Populated in onIoTaskAsyncDecoded after unpacking the wire
      * descriptor; consumed by failure paths (acquireSlotMapping

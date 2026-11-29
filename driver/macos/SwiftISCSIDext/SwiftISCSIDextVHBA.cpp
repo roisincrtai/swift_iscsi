@@ -4,9 +4,9 @@
  * DriverKit SCSI HBA — thin relay between the macOS SCSI framework and
  * the Qt initiator app's iSCSI session layer.
  *
- * 2026-04-26 structural refactor (option B):
+ * Structure:
  *
- *   IVars are now organised around the same three rules that govern
+ *   IVars are organised around the same three rules that govern
  *   SwiftISCSIDextTarget / SwiftISCSIDextUserClient:
  *
  *     1. ATOMIC STATE — a single std::atomic<uint32_t> controllerState
@@ -185,7 +185,7 @@ fireBridgeAsyncCompletion(IODispatchQueue *queue,
 /* ------------------------------------------------------------------ */
 
 /*
- * 2026-05-09 single-work-queue refactor — see SwiftISCSIDextInternal.h
+ * See SwiftISCSIDextInternal.h
  * "No locks — single-work-queue serialisation" for the architecture.
  *
  * Field classes:
@@ -255,7 +255,7 @@ struct SwiftISCSIDextVHBA_IVars {
     SwiftISCSIDextTarget          *targets[kSwiftISCSIDextMaxTargets] = {};
 
     /* ------------------------------------------------------------------ */
-    /*  Submission / completion rings (2026-04-26 ringbuf architecture)   */
+    /*  Submission / completion rings                                     */
     /* ------------------------------------------------------------------ */
     /*
      * Two GLOBAL rings, one per direction.  Allocated in
@@ -330,7 +330,7 @@ struct SwiftISCSIDextVHBA_IVars {
     SwiftISCSIDextUserClient      *primaryUC = nullptr;
 
     /* ------------------------------------------------------------------ */
-    /*  Bundled-task defensive state (2026-06-10 mount-hang fix)           */
+    /*  Bundled-task defensive state                                       */
     /* ------------------------------------------------------------------ */
     /*
      * We OPT OUT of bundled mode (UserMapBundledParallelTaskCommandAnd-
@@ -341,10 +341,9 @@ struct SwiftISCSIDextVHBA_IVars {
      * the closed kernel glue ever routes tasks to the bundled entry
      * point regardless of the opt-out.
      *
-     * The pre-fix stub completed ZERO slots: every task routed there
-     * stayed framework-outstanding forever; the issuing kernel thread
-     * slept in buf_biowait; system I/O wedged with both rings empty —
-     * exactly the 2026-06-10 mount-hang signature.
+     * A handler that completes ZERO slots leaves every task routed there
+     * framework-outstanding forever; the issuing kernel thread
+     * sleeps in buf_biowait and system I/O wedges with both rings empty.
      *
      * DTS note (forums thread 806670): an IOMemoryMap does NOT keep its
      * descriptor alive — the descriptors must stay retained for as long
@@ -488,7 +487,7 @@ SwiftISCSIDextVHBA::free()
         }
 
         /*
-         * Ring teardown ORDER (architect-review fix K, HIGH other):
+         * Ring teardown ORDER:
          *
          *   1. Release drained-action OSActions + primaryUC.  Any
          *      notification already queued owns its own retained action
@@ -540,7 +539,7 @@ SwiftISCSIDextVHBA::free()
         if (ivars->completionRingBuf) {
             OSSafeReleaseNULL(ivars->completionRingBuf);
         }
-        /* Bundled-task defensive mappings (2026-06-10 fix): map before
+        /* Bundled-task defensive mappings: map before
          * buf, same order rationale as the ring teardown above.  The
          * buf retains were taken in UserMapBundledParallelTaskCommand-
          * AndResponseBuffers_Impl. */
@@ -659,7 +658,7 @@ SwiftISCSIDextVHBA::Stop_Impl(IOService * provider)
 
     if (ivars) {
         /*
-         * Architecture-review fix #8: drain in-flight I/O before
+         * Drain in-flight I/O before
          * returning to the framework.  Stop_Impl is the framework's
          * "controller is going away" signal.  By the time we return,
          * the framework expects no more upcalls (ParallelTaskCompletion
@@ -821,8 +820,7 @@ SwiftISCSIDextVHBA::UserInitializeController_Impl()
      * UserReportHBAConstraints_Impl using the live local constants —
      * no hardcoded restatement here. */
 
-    /* Force a manual UserGetDMASpecification round-trip.  See the
-     * 2026-04-25 cliff investigation in Readme.md. */
+    /* Force a manual UserGetDMASpecification round-trip. */
     {
         uint64_t              maxXfer = 0;
         uint32_t              dmaAlign = 0;
@@ -863,9 +861,8 @@ SwiftISCSIDextVHBA::UserInitializeController_Impl()
         return ret;
     }
 
-    /* No dedicated ringQueue — drainCompletionRing now runs on
-     * workQueue (the IOService default queue), per the single-work-
-     * queue refactor (2026-05-09).  See SwiftISCSIDextInternal.h
+    /* No dedicated ringQueue — drainCompletionRing runs on
+     * workQueue (the IOService default queue).  See SwiftISCSIDextInternal.h
      * "No locks — single-work-queue serialisation". */
 
     os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserInitializeController — "
@@ -1006,7 +1003,7 @@ swapPrimaryUC_locked(SwiftISCSIDextVHBA_IVars *ivars,
 }
 
 /*
- * Architect-review fix E (CRITICAL DriverKit): an OSAction is the
+ * An OSAction is the
  * single-shot binding between (UC's wakePort, refcon, async-callback
  * ABI).  Re-registering replaces the binding atomically under hbaLock,
  * but any in-flight AsyncCompletion(oldAction, ...) call from the DEXT
@@ -1127,8 +1124,7 @@ void
 SwiftISCSIDextVHBA::drainCompletionRingFromMIG()
 {
     if (!ivars || !ivars->workQueue) return;
-    /* Dispatch onto workQueue (the canonical serialiser) — was
-     * ringQueue pre-2026-05-09 single-work-queue refactor. */
+    /* Dispatch onto workQueue (the canonical serialiser). */
     ivars->workQueue->DispatchAsync(^{
         this->drainCompletionRing();
     });
@@ -1286,7 +1282,7 @@ SwiftISCSIDextVHBA::drainCompletionRing()
             continue;
         }
         /*
-         * Architect-review fix A (CRITICAL concurrency): the target's
+         * The target's
          * back-pointer to its owning UC is borrowed only — UC's
          * lifecycle is bounded by IOKit refcount + the cmd structs in
          * the pending map.  Between reading t->uc and calling
@@ -1346,8 +1342,7 @@ SwiftISCSIDextVHBA::drainCompletionRing()
                    || (cur_epoch != epoch_at_start)
                    || (drained == kSwiftISCSIDextDrainBatchSize);
     if (more && ivars->workQueue) {
-        /* Self-redispatch onto workQueue (was ringQueue pre-2026-05-09
-         * single-work-queue refactor). */
+        /* Self-redispatch onto workQueue. */
         ivars->workQueue->DispatchAsync(^{
             this->drainCompletionRing();
         });
@@ -1370,7 +1365,7 @@ SwiftISCSIDextVHBA::submitToRing(const SwiftISCSIDextSubmissionEntry *entry)
     const uint32_t              cap     = hdr->entryCount;
 
     /*
-     * 2026-05-09 single-work-queue: no scsiCmdWaitLock.  All producers
+     * No scsiCmdWaitLock.  All producers
      * run on workQueue (serial), so head/tail check + entry write are
      * already serialised against other producers.  The atomic ops on
      * head/tail/producerEpoch remain because the BRIDGE (a different
@@ -1398,7 +1393,7 @@ SwiftISCSIDextVHBA::submitToRing(const SwiftISCSIDextSubmissionEntry *entry)
             /*
              * Slot available — write entry, bump head + epoch.
              *
-             * Architect-review fix G (HIGH performance): producerEpoch
+             * producerEpoch
              * fetch_add uses RELEASE only.  The producer never reads
              * back from this counter — only the consumer reads it
              * (under ACQUIRE) at drain end to close the wake race.
@@ -2006,7 +2001,7 @@ SwiftISCSIDextVHBA::UserGetDMASpecification_Impl(
                                                      to IODMACommand as BOTH maxSegmentSize and
                                                      maxTransferSize, so it must be >= the 1 MiB
                                                      kIOMaximumByteCountRead/WriteKey request cap. */
-    if (alignment)       *alignment       = 1;    /* 2026-04-27: 64 → 1 byte; virtual HBA over network
+    if (alignment)       *alignment       = 1;    /* 1 byte; virtual HBA over network
                                                      does no hardware DMA, no alignment requirement. */
     if (numAddressBits)  *numAddressBits  = 64;   /* full 64-bit addressing */
     if (segmentType)     *segmentType     = kDMAOutputSegmentHost64;
@@ -2036,7 +2031,7 @@ SwiftISCSIDextVHBA::UserMapHBAData_Impl(uint32_t *uniqueTaskID)
 }
 
 /* ------------------------------------------------------------------ */
-/*  Bundled task APIs — opt out (defensively; 2026-06-10 fix)          */
+/*  Bundled task APIs — opt out (defensively)                          */
 /* ------------------------------------------------------------------ */
 
 kern_return_t
@@ -2045,8 +2040,7 @@ SwiftISCSIDextVHBA::UserMapBundledParallelTaskCommandAndResponseBuffers_Impl(
     IOBufferMemoryDescriptor *parallelResponseIOMemoryDescriptor)
 {
     /*
-     * OPT OUT of bundled mode — but defensively (2026-06-10 mount-hang
-     * fix).
+     * OPT OUT of bundled mode — but defensively.
      *
      * Contract (IOUserSCSIParallelInterfaceController.iig:689-693): a
      * dext that does not want the shared buffers returns a failure
@@ -2128,22 +2122,20 @@ SwiftISCSIDextVHBA::UserProcessBundledParallelTasks_Impl(
      * ownership is OURS until returned via BundledParallelTaskCompletion
      * (iig:683-693).
      *
-     * BUG FIXED 2026-06-10: the previous stub claimed to "fail all"
-     * but called BundledParallelTaskCompletion with
-     * parallelResponseSlotIndicesCount=0 — returning NO slots.  Every
-     * task routed here stayed framework-outstanding forever; the
-     * issuing kernel thread slept in buf_biowait; system I/O wedged
-     * with both rings empty and TUR still flowing (the observed
-     * mount-hang signature).
+     * Calling BundledParallelTaskCompletion with
+     * parallelResponseSlotIndicesCount=0 would return NO slots: every
+     * task routed here would stay framework-outstanding forever, the
+     * issuing kernel thread would sleep in buf_biowait, and system I/O
+     * would wedge with both rings empty and TUR still flowing.
      *
-     * Fix: write a DeliveryFailure SCSIUserParallelResponse into every
+     * Instead: write a DeliveryFailure SCSIUserParallelResponse into every
      * received response slot (shared response buffer was mapped
      * defensively at UserMapBundled... time) and return ALL received
      * slot indices.  The framework then completes them upward as
      * transport failures — an error the storage stack can handle,
      * instead of a silent leak it cannot.
      *
-     * Log token BUNDLED-UNEXPECTED is the on-hardware witness that the
+     * Log token BUNDLED-UNEXPECTED is the witness that the
      * glue uses the bundled path despite our opt-out.
      *
      * Per DTS (forums thread 806670): the bundled OSAction's ownership
@@ -2410,11 +2402,9 @@ SwiftISCSIDextVHBA::UserProcessParallelTask_Impl(
                    parallelRequest.fCommandDescriptorBlock[0], transferLength,
                    (unsigned long long)dataBufLen);
             /*
-             * H3 fix (mount-crash investigation, 2026-04-27, retained
-             * in mount-fix v2.7.7):
              * UserGetDataBuffer succeeded and handed us a +1 IOMD retain.
              * In this early-reject branch the IOMD never reaches
-             * postTask, so the v2.7.7 ownership-transfer contract does
+             * postTask, so the ownership-transfer contract does
              * NOT apply — caller still owns the +1, and we must release
              * it here before failing the task.  Without this release,
              * every GetLength==0 reject would leak the +1 retain.
@@ -2433,14 +2423,13 @@ SwiftISCSIDextVHBA::UserProcessParallelTask_Impl(
         }
 
         /*
-         * Multi-segment contract guard (2026-06-07).  With segCount>1
+         * Multi-segment contract guard.  With segCount>1
          * advertised, the closed kernel framework builds fDextDataBuffer
          * from the task's DMA segment list.  If it ever materialises
-         * fewer bytes than fRequestedTransferCount (the historical
-         * "entry[0]-only" suspicion), transferring short data would
-         * corrupt the I/O.  Fail the task loudly instead — this log
-         * token is the on-hardware verdict on whether the framework
-         * truncates multi-segment buffers.
+         * fewer bytes than fRequestedTransferCount, transferring short
+         * data would corrupt the I/O.  Fail the task loudly instead —
+         * this log token shows whether the framework truncates
+         * multi-segment buffers.
          */
         if (dataBufLen < transferLength) {
             os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserProcessParallelTask — REJECTED: "
@@ -2458,8 +2447,7 @@ SwiftISCSIDextVHBA::UserProcessParallelTask_Impl(
         /*
          * IOMD ownership note (verified against Apple's
          * SCSIControllerDriverKit/IOUserSCSIParallelInterfaceController.iig
-         * and SCSIControllerDriverKit.exports, 2026-04-26; ownership
-         * model rewritten in mount-fix v2.7.7, 2026-04-27):
+         * and SCSIControllerDriverKit.exports):
          *
          * UserGetDataBuffer is a framework-provided method (NOT a dext
          * callback — it is absent from the SCSIControllerDriverKit
@@ -2469,16 +2457,14 @@ SwiftISCSIDextVHBA::UserProcessParallelTask_Impl(
          * framework hands the dext a +1 retain.  The dext owns that
          * retain.
          *
-         * In v2.7.4 we balanced the +1 by retaining a SECOND time in
-         * postTask (cmd->dataBufDesc) and releasing the caller-side
-         * +1 inline after enqueueTask.  That fixed the fio randwrite
-         * resource-exhaustion crash (524k leaked IOMDs), but introduced
-         * a fast-completion race window: under mount-time fskit.exfat
-         * probes, the cmd dtor on the bridge async path could free the
-         * IOMD before our inline release ran, producing a 288-byte UAF
-         * (panic-full-2026-04-27-{04,08}.0002).
+         * Never releasing the +1 leaks one IOMD per task.  Balancing it
+         * with a SECOND retain in postTask (cmd->dataBufDesc) plus an
+         * inline caller-side release after enqueueTask has a
+         * fast-completion race window: under mount-time fskit.exfat
+         * probes, the cmd dtor on the bridge async path can free the
+         * IOMD before the inline release runs (use-after-free).
          *
-         * v2.7.7 closes the window by transferring sole ownership of
+         * The window is closed by transferring sole ownership of
          * the +1 into cmd inside postTask — single retain, single
          * release.  Caller does not release after enqueueTask; postTask
          * handles all early-return paths (including its own internal
@@ -2491,14 +2477,14 @@ SwiftISCSIDextVHBA::UserProcessParallelTask_Impl(
      * its target's pendingScsiCmds map (keyed by the encoded tag)
      * and fires AsyncCompletion.
      *
-     * IOMD OWNERSHIP TRANSFER (mount-fix v2.7.7):
-     * postTask now UNCONDITIONALLY takes ownership of the +1 retain
+     * IOMD OWNERSHIP TRANSFER:
+     * postTask UNCONDITIONALLY takes ownership of the +1 retain
      * on `dataBufDescForTask` from UserGetDataBuffer.  Every exit
      * path inside postTask either stores the IOMD into cmd (cmd dtor
      * later releases) or releases inline.  Callers MUST NOT release
      * after this call, even on enqueueTask failure — see postTask
-     * commentary above for the mount-time UAF that motivated this
-     * single-ownership rewrite. */
+     * commentary above for the mount-time UAF that motivates this
+     * single-ownership rule. */
     kern_return_t enqRet = client->enqueueTask(
         parallelRequest.fTargetID,
         parallelRequest.fControllerTaskIdentifier,
@@ -2892,7 +2878,7 @@ SwiftISCSIDextVHBA::userRemoveTarget(uint32_t targetId,
      * ownership, CAS state Started→Draining to claim teardown.
      *
      * The CAS-claim coordinates with UC::free's emergency teardown
-     * path (architecture-review fix #6): only ONE path can flip
+     * path: only ONE path can flip
      * Started→Draining successfully; the loser observes
      * state!=Started and aborts its teardown.  After this point, no
      * new targetTryRetain can succeed (the CAS loop sees state!=Started
@@ -3040,7 +3026,7 @@ SwiftISCSIDextVHBA::completeParallelTaskAndRelease(OSAction * action,
     }
 
     /*
-     * 2026-04-27 deadlock-avoidance fix.
+     * Deadlock avoidance.
      *
      * ParallelTaskCompletion(action, resp, SUPERDISPATCH) is a synchronous
      * super-class call that hands control to the framework's binary glue
@@ -3070,8 +3056,7 @@ SwiftISCSIDextVHBA::completeParallelTaskAndRelease(OSAction * action,
      */
     if (!ivars || !ivars->interruptQueue) {
         /* Fallback: queues weren't created (init path failed).  Run
-         * inline rather than leak the action retain.  Pre-2026-04-27
-         * behaviour. */
+         * inline rather than leak the action retain. */
         ParallelTaskCompletion(action, resp, SUPERDISPATCH);
         action->release();
         if (dataBufDesc) {
@@ -3137,14 +3122,10 @@ SwiftISCSIDextVHBA::detachOrphanedTarget(SwiftISCSIDextTarget *t)
 }
 
 /*
- * copyReadDataToScsiBuffer was the pre-zero-copy READ completion path:
- * it CreateMapping'd the framework IOMD into the DEXT and memcpy'd the
- * iSCSI Data-In segment into it.  Removed in v2.8.0 — RULE 1 zero-copy
- * makes this path unreachable.  The user-space iSCSI session now
+ * There is no DEXT-side READ copy path: RULE 1 (zero-copy) applies.
+ * The user-space iSCSI session
  * recv()s Data-In bytes directly into the bridge slotWritePtr mapping
  * (see IscsiConnection::setDataInTargetCallback wiring); the DEXT only
  * signals task completion via ParallelTaskCompletion.  No DEXT-side
- * memcpy of READ payload remains in any code path.  The function and
- * its IIG declaration were deleted so dead code cannot be mistaken for
- * a RULE 1 violation by future audits.
+ * memcpy of READ payload exists in any code path.
  */

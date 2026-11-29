@@ -1,9 +1,9 @@
 /*
  * SwiftISCSIDextUserClient.cpp
  *
- * Per-client IOUserClient for the SwiftISCSIDext HBA — refactored 2026-04-26.
+ * Per-client IOUserClient for the SwiftISCSIDext HBA.
  *
- * Architecture (option B refactor):
+ * Architecture:
  *
  *   Each UserClient owns exactly one SwiftISCSIDextTarget (`ownedTarget`
  *   ivar, set at userCreateTarget, cleared at userRemoveTarget).  The
@@ -121,15 +121,15 @@ struct SwiftISCSIDextUserClient_IVars {
 
     /* ----- Set-once at Start; read-only after ----- */
     SwiftISCSIDextVHBA            *hba             = nullptr;
-    /* No completionQueue — completeTaskFromApp now runs inline on
-     * VHBA's workQueue (the single-work-queue refactor, 2026-05-09). */
+    /* No completionQueue — completeTaskFromApp runs inline on
+     * VHBA's workQueue. */
     IODispatchQueue            *auxQueue        = nullptr;
     uint32_t                    clientId        = 0;
 
     /* ----- No ucLock — all UC ivar mutations are serialised by
      *       VHBA's workQueue (UC entry points DispatchSync onto it).
      *       See SwiftISCSIDextInternal.h "No locks — single-work-queue
-     *       serialisation" for the architecture (2026-05-09). ----- */
+     *       serialisation" for the architecture. ----- */
 
     /* The single target this UC owns (1:1 ownership).  Set by
      * setOwnedTarget under ucLock; cleared by setOwnedTarget(nullptr)
@@ -148,7 +148,7 @@ struct SwiftISCSIDextUserClient_IVars {
 /* ------------------------------------------------------------------ */
 
 /*
- * postTask — option B per-target submission.
+ * postTask — per-target submission.
  *
  *   LOCK-FREE   : new SwiftISCSIDEXTVHBAPendingSCSICmd; IOKit retains on
  *                 completionAction / uc / dataBufDesc.  Allocate the
@@ -164,20 +164,20 @@ struct SwiftISCSIDextUserClient_IVars {
  * AsyncCompletion call (which can block on the kernel mach-msg
  * pipe).
  *
- * IOMD OWNERSHIP CONTRACT (mount-fix v2.7.7):
+ * IOMD OWNERSHIP CONTRACT:
  * postTask UNCONDITIONALLY takes ownership of the +1 retain on
  * `dataBufDesc` that the caller obtained from
  * IOUserSCSIParallelInterfaceController::UserGetDataBuffer().  Every
  * exit path either (a) stores the IOMD into cmd->dataBufDesc — in
  * which case the cmd dtor on completion / drain releases the +1, or
  * (b) explicitly releases `dataBufDesc` before returning.  Callers
- * MUST NOT release after calling enqueueTask/postTask.  This
- * eliminates the v2.7.4 retain+release window: under fast completion
- * (mount-time fskit.exfat probes), the inline release after
- * enqueueTask could race with the cmd dtor's release executing on
- * the bridge async path, producing a 288-byte UAF when the kernel
- * subsequently touched the freed IOBufferMemoryDescriptor wrapping a
- * stack-allocated probe buffer (panic-full-2026-04-27-{04,08}.0002).
+ * MUST NOT release after calling enqueueTask/postTask.  A caller-side
+ * retain+release pair would leave a window: under fast completion
+ * (mount-time fskit.exfat probes), an inline release after
+ * enqueueTask can race with the cmd dtor's release executing on
+ * the bridge async path, producing a use-after-free when the kernel
+ * subsequently touches the freed IOBufferMemoryDescriptor wrapping a
+ * stack-allocated probe buffer.
  */
 static kern_return_t
 postTask(SwiftISCSIDextUserClient *uc,
@@ -251,9 +251,9 @@ postTask(SwiftISCSIDextUserClient *uc,
         if (needsDataBuf) {
             /* Transfer ownership of the +1 retain into cmd.  No
              * additional retain — cmd owns the single live reference;
-             * cmd dtor releases on completion / drain.  This replaces
-             * the v2.7.4 caller-side retain+release pair which had a
-             * fast-completion race window. */
+             * cmd dtor releases on completion / drain.  A caller-side
+             * retain+release pair would have a fast-completion race
+             * window. */
             cmd->dataBufDesc = dataBufDesc;
         } else {
             /* We were handed an IOMD but the task is not data-bearing
@@ -275,7 +275,7 @@ postTask(SwiftISCSIDextUserClient *uc,
         }
 
         /*
-         * Stale-task reconciliation (2026-11-28, diskutil-hang fix).
+         * Stale-task reconciliation.
          *
          * fControllerTaskIdentifier is assigned ONCE per kernel
          * SCSIParallelTask (UserMapHBAData) and the kernel pools and
@@ -476,7 +476,7 @@ SwiftISCSIDextUserClient::init()
     }
     new (ivars) SwiftISCSIDextUserClient_IVars();
 
-    /* No locks to allocate — single-work-queue refactor (2026-05-09).
+    /* No locks to allocate — all state is serialised on one work queue.
      * See SwiftISCSIDextInternal.h "No locks — single-work-queue
      * serialisation". */
     return true;
@@ -490,7 +490,7 @@ SwiftISCSIDextUserClient::free()
          * Emergency teardown for any target that wasn't explicitly
          * removed via the RemoveTarget selector.
          *
-         * CONCURRENT-TEARDOWN GUARD (architecture-review fix #6):
+         * CONCURRENT-TEARDOWN GUARD:
          *
          *   A target's destruction can be triggered from two paths:
          *     (a) explicit userRemoveTarget — claims via state CAS
@@ -565,7 +565,7 @@ SwiftISCSIDextUserClient::free()
             }
         }
 
-        /* No completionQueue — single-work-queue refactor (2026-05-09). */
+        /* No completionQueue — single work queue. */
         OSSafeReleaseNULL(ivars->auxQueue);
         OSSafeReleaseNULL(ivars->ioTaskCallbackAction);
         OSSafeReleaseNULL(ivars->taskMgmtCallbackAction);
@@ -595,8 +595,8 @@ SwiftISCSIDextUserClient::Start_Impl(IOService * provider)
         return kIOReturnNotReady;
     }
 
-    /* No completionQueue allocation — completeTaskFromApp now runs
-     * inline on VHBA's workQueue (single-work-queue refactor, 2026-05-09).
+    /* No completionQueue allocation — completeTaskFromApp runs
+     * inline on VHBA's workQueue.
      * See SwiftISCSIDextInternal.h "No locks — single-work-queue
      * serialisation". */
     ret = IODispatchQueue::Create(
@@ -700,7 +700,7 @@ SwiftISCSIDextUserClient::ExternalMethod(
     }
 
     /*
-     * 2026-05-09 single-work-queue refactor: serialise the entire
+     * Serialise the entire
      * ExternalMethod handler onto VHBA's workQueue.  We arrive on
      * the UC's MIG context (a different thread), so DispatchSync
      * funnels the work through the canonical serial queue.  This is
@@ -849,7 +849,7 @@ SwiftISCSIDextUserClient::externalMethodOnWorkQueue(
 
     /* ---- kSwiftISCSIDextRegisterIoTaskCallback (11) /
      *      kSwiftISCSIDextRegisterTaskMgmtCallback (12) ---- *
-     * Decommissioned with the ringbuf cutover.  Submission now
+     * Decommissioned.  Submission
      * flows through the shared submission ring instead of via
      * AsyncCompletion(asyncData[]).  Selector slots stay reserved
      * so a stale bridge calling them gets kIOReturnUnsupported
@@ -1038,7 +1038,7 @@ SwiftISCSIDextUserClient::completeTaskFromApp(const void *completion, uint32_t c
     const SwiftISCSIDextTaskCompletion *c =
         static_cast<const SwiftISCSIDextTaskCompletion *>(completion);
 
-    /* Resolve the owned target.  Under option B every UC owns one
+    /* Resolve the owned target.  Every UC owns one
      * target, and any tag in our pendingScsiCmds map originated from
      * postTask which used target->targetId in the encoding.  So the
      * ownedTarget is the only place to look. */
@@ -1116,7 +1116,7 @@ SwiftISCSIDextUserClient::completeTaskFromApp(const void *completion, uint32_t c
     cmd->completionAction = nullptr;
 
     /*
-     * 2026-04-27 IOMD-release-on-correct-queue fix.
+     * IOMD release on the correct queue.
      *
      * Steal dataBufDesc from cmd here so the cmd dtor (which runs
      * synchronously when the unique_ptr local goes out of scope at
@@ -1200,7 +1200,7 @@ SwiftISCSIDextUserClient::completeTaskFromApp(const void *completion, uint32_t c
         resp.fSenseLength = static_cast<uint8_t>(senseLen);
     } else if (resp.fCompletionStatus == kSCSITaskStatus_CHECK_CONDITION) {
         /*
-         * 2026-04-27 autosense-trap defence.
+         * Autosense-trap defence.
          *
          * IOSCSIProtocolServices::ProcessCompletedTask
          * (IOSCSIProtocolServices.cpp:1283-1290) re-queues the task at
@@ -1256,7 +1256,7 @@ SwiftISCSIDextUserClient::completeTaskFromApp(const void *completion, uint32_t c
     if (action) {
         if (hba) {
             /*
-             * Architecture-review fix #2: dispatch ParallelTaskCompletion
+             * Dispatch ParallelTaskCompletion
              * off the MIG context.  completeTaskFromApp is reached
              * via the synchronous IOConnectCallStructMethod
              * (kSwiftISCSIDextCompleteScsiCmd) entry point — the bridge
@@ -1269,8 +1269,8 @@ SwiftISCSIDextUserClient::completeTaskFromApp(const void *completion, uint32_t c
              * immediately, and (b) we eliminate any future risk of a
              * nested-dispatch deadlock if framework internals change.
              *
-             * 2026-05-09 single-work-queue refactor: there is no
-             * intermediate completionQueue any more — we call
+             * There is no
+             * intermediate completionQueue — we call
              * completeParallelTaskAndRelease directly on workQueue.
              * That method internally DispatchAsyncs onto interruptQueue
              * for ParallelTaskCompletion (the framework synchronous-
@@ -1490,7 +1490,7 @@ SwiftISCSIDextUserClient::CopyClientMemoryForType_Impl(
     }
 
     /*
-     * 2026-05-09 single-work-queue refactor: serialise the inner
+     * Serialise the inner
      * lookup on VHBA's workQueue.  See SwiftISCSIDextInternal.h "No
      * locks — single-work-queue serialisation".
      */

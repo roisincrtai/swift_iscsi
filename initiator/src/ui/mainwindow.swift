@@ -446,8 +446,7 @@ final class MainWindowController: ObservableObject {
     static let refreshIntervalDefaultsKey = "swiftiscsi.initiator.refreshIntervalMs"
 
     static func normalizeRefreshIntervalMs(_ value: Int) -> Int {
-        // 2026-04-25: range widened from [100, 1000] to [100, 2000] ms,
-        // step 100 ms.  Default is 1000 ms (1 sec).
+        // Range [100, 2000] ms, step 100 ms.  Default is 1000 ms (1 sec).
         let clamped = max(100, min(2000, value))
         let rounded = Int((Double(clamped) / 100.0).rounded()) * 100
         return max(100, min(2000, rounded))
@@ -482,7 +481,7 @@ final class MainWindowController: ObservableObject {
     @Published var driverStats: DextDriverStats = DextDriverStats()
 
     /*
-     * Aggregate performance plots (2026-04-23: target-parity dashboard).
+     * Aggregate performance plots (target-parity dashboard).
      *
      * Mirrors target/src/ui/TargetsDashboardView.swift — four plots driving
      * a 2x2 grid (Read IOPS | Read Throughput / Write IOPS | Write Throughput)
@@ -1950,7 +1949,7 @@ private struct MainDetailPanelView: View {
         Group {
             switch controller.selectedTreeItem ?? .root {
             case .root:
-                // 2026-04-23: root shows the aggregated performance dashboard,
+                // Root shows the aggregated performance dashboard,
                 // matching the target app's "click the root → dashboard" UX.
                 InitiatorStatsWidgetView()
             case .configuration:

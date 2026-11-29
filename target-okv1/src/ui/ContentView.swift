@@ -570,7 +570,7 @@ struct ConfigurationPanelView: View {
                     .padding(4)
                 }
 
-                // Bonjour / mDNS advertisement (2026-04-24 added)
+                // Bonjour / mDNS advertisement
                 //
                 // Each published target is advertised as an
                 // _iscsi._tcp.local. service instance so initiators can

@@ -113,8 +113,6 @@ bool swiftiscsi_initiator_get_last_error(void* handle, char* error_buf, int erro
  *
  * Returns true on success (outputs zeroed if no DEXT bridge is
  * connected — UI shows "—" placeholders).
- *
- * Added 2026-04-27 for the click-on-mounted-disk hang diagnostics.
  */
 bool swiftiscsi_initiator_get_vhba_stats(void* handle,
                                        /* identity / capacity */

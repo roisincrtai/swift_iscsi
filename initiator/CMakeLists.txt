@@ -46,7 +46,7 @@ set(INITIATOR_SWIFT_SOURCES
     src/ui/sessionwidget.swift
     src/ui/log_widget.swift
 
-    # Bonjour (mDNS / DNS-SD) browser — 2026-04-24 feature.  Browses
+    # Bonjour (mDNS / DNS-SD) browser.  Browses
     # _iscsi._tcp.local. and exposes resolved targets in the sidebar's
     # "Bonjour" node.  All three files are macOS-only (Darwin dns_sd).
     src/bonjour/BonjourTarget.swift

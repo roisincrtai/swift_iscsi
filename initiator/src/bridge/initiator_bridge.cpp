@@ -1221,13 +1221,10 @@ extern "C" void swiftiscsi_initiator_set_log_callback(void* handle, swiftiscsi_i
     IscsiLogger::instance()->setLogCallback([callback](const LogEntry& entry) {
         std::string levelStr = IscsiLogger::levelToString(entry.level);
 
-        // 2026-04-25 — removed the duplicate fprintf-to-stderr that
-        // used to live here.  shared/iscsi/iscsi_logger.cpp already
+        // No fprintf-to-stderr here.  shared/iscsi/iscsi_logger.cpp already
         // mirrors every log() call to stderr (shared/ logging is the
         // single source for the launching terminal), so writing again
-        // here produced two
-        // identical lines per log entry that differed only in whether
-        // the empty `direction` was rendered as `[-]` or omitted.
+        // here would produce two identical lines per log entry.
         //
         // The Swift-bound `callback` still fires below to feed the
         // in-app log widget; that path is independent of stderr.

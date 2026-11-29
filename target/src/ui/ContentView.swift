@@ -516,10 +516,10 @@ struct ConfigurationPanelView: View {
                 // SCSI Device Identity
                 GroupBox("SCSI Device Identity") {
                     Form {
-                        // 2026-04-25 — empty TextField title strings.  When a
+                        // Empty TextField title strings.  When a
                         // TextField's title is non-empty, SwiftUI renders it as
                         // a prompt/placeholder ALONGSIDE the bound value, which
-                        // produced the duplicated "SwiftISCSI SwiftISCSI" /
+                        // produces a duplicated "SwiftISCSI SwiftISCSI" /
                         // "iSCSI Device iSCSI Device" rendering inside the
                         // already-labelled LabeledContent row.
                         LabeledContent("Vendor ID") {
@@ -576,7 +576,7 @@ struct ConfigurationPanelView: View {
                     .padding(4)
                 }
 
-                // Bonjour / mDNS advertisement (2026-04-24 added)
+                // Bonjour / mDNS advertisement
                 //
                 // Each published target is advertised as an
                 // _iscsi._tcp.local. service instance so initiators can

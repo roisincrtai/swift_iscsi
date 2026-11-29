@@ -6,7 +6,7 @@
  * std::unique_ptr, OSObject pointers) which the bridge userspace cannot
  * consume.
  *
- * Design (2026-04-26 restructure, post architecture review):
+ * Design:
  *
  *   ─────────────────────────────────────────────────────────────────────
  *   State machine  (single atomic per object; no separate "active"/"toRelease" bools)
@@ -38,7 +38,7 @@
  *     itself extends the resource's lifetime.
  *
  *   ─────────────────────────────────────────────────────────────────────
- *   Ownership chain (Option A — resolved 2026-04-26 architecture review)
+ *   Ownership chain
  *   ─────────────────────────────────────────────────────────────────────
  *
  *     One UserClient ←→ one SwiftISCSIDextTarget.  The target is OWNED by
@@ -157,7 +157,7 @@ enum SwiftISCSIDextUCState : uint32_t {
 /* ------------------------------------------------------------------ */
 
 /*
- * 2026-05-09 architectural change: this DEXT now serialises ALL
+ * This DEXT serialises ALL
  * state-mutating work onto a single IODispatchQueue (the IOService's
  * default work queue, returned by GetWorkQueue()).  This follows the
  * pattern used by Apple's SimpleAudioDriver sample
@@ -400,7 +400,7 @@ static inline SwiftISCSIDextTarget *targetTryRetain(SwiftISCSIDextTarget *t) {
             return nullptr;
         }
         /*
-         * Architecture-review fix #9: compare_exchange_STRONG (no
+         * compare_exchange_STRONG (no
          * spurious failures).  Under high contention, a weak CAS
          * combined with state thrashing could in principle spin
          * indefinitely without progress; the strong variant guarantees

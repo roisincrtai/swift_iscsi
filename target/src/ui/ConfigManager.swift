@@ -66,8 +66,7 @@ class AppConfig: ObservableObject {
     static let shared = AppConfig()
 
     private static func normalizeRefreshIntervalMs(_ value: Int) -> Int {
-        // 2026-04-25: range widened from [100, 1000] to [100, 2000] ms,
-        // step 100 ms.  Default is 1000 ms (1 sec).
+        // Range [100, 2000] ms, step 100 ms.  Default is 1000 ms (1 sec).
         let clamped = max(100, min(2000, value))
         let rounded = Int((Double(clamped) / 100.0).rounded()) * 100
         return max(100, min(2000, rounded))

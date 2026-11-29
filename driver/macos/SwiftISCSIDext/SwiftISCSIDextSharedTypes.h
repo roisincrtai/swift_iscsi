@@ -4,25 +4,18 @@
  * Types shared between the SwiftISCSI DEXT and the Qt initiator app.
  * Must compile in both DriverKit and regular userspace environments.
  *
- * Architecture (Option A — NullDriver-style, 2026-04-25 redesign):
- *   - The Qt app handles all iSCSI protocol (login, PDUs, sockets).
+ * Architecture:
+ *   - The initiator app handles all iSCSI protocol (login, PDUs, sockets).
  *   - The DEXT is a thin IOUserSCSIParallelInterfaceController that
- *     presents SCSI targets to macOS and relays CDBs to the bridge via
- *     the DriverKit-official AsyncCompletion(OSAction) upcall path.
- *   - There are NO shared-memory rings any more.  The two upcall paths
- *     (IO + task-mgmt) carry the full descriptor in `asyncData[]` words;
- *     completions come back as a synchronous IOConnectCallStructMethod
- *     (kSwiftISCSIDextCompleteScsiCmd).  Per-task data buffers are mapped
- *     zero-copy via IOConnectMapMemory64(memType=0x80000000|taskTag),
- *     keyed by the full 32-bit taskTag (NOT a slot index — the previous
- *     slot scheme had a (slot, tag) desync race that produced the
- *     "DROPPED COMPLETION" mount-hang bug; the bit-31 memType encoding
- *     closes that race by atomic full-tag validation).
- *
- * Both options A and B were documented in doc/dext-bridge-ipc-design.md;
- * Option A is the implementation target.  If A's measured throughput is
- * inadequate (see §7 of that doc), switching to Option B reuses the
- * per-task data-buffer mapping unchanged.
+ *     presents SCSI targets to macOS and relays CDBs to the app's bridge.
+ *   - Task descriptors travel DEXT → bridge on a shared submission ring
+ *     and completions travel bridge → DEXT on a shared completion ring
+ *     (see SwiftISCSIDextMemoryType); both rings carry metadata only.
+ *   - Per-task data buffers are mapped zero-copy via
+ *     IOConnectMapMemory64(memType=0x80000000|taskTag), keyed by the
+ *     full 32-bit taskTag (NOT a slot index: a slot-indexed scheme has
+ *     a (slot, tag) desync race; the bit-31 memType encoding closes
+ *     that race by full-tag validation).
  */
 
 #ifndef SWIFTISCSI_DEXT_SHARED_TYPES_H
@@ -80,7 +73,7 @@ enum {
 /* ------------------------------------------------------------------ */
 
 /*
- * Option A selector set (2026-04-25).  Removed selectors retain their
+ * Selector set.  Removed selectors retain their
  * positions so legacy clients get a clean kIOReturnUnsupported instead
  * of accidentally hitting a different handler.
  *
@@ -101,7 +94,7 @@ enum SwiftISCSIDextSelector {
     kSwiftISCSIDextGetTaskWriteData           = 6,    /* Legacy no-op */
     kSwiftISCSIDextSetTaskReadData            = 7,    /* Legacy no-op */
     /*
-     * Reactivated 2026-04-25 (Option A) — bridge calls this synchronously
+     * Bridge calls this synchronously
      * when an iSCSI exchange completes.  Payload is SwiftISCSIDextTaskCompletion.
      * The DEXT validates full 32-bit taskTag against pendingTasks[] under
      * stateLock and calls ParallelTaskCompletion on success.
@@ -123,9 +116,9 @@ enum SwiftISCSIDextSelector {
      * handle and later call AsyncCompletion(action, status, scalars, count).
      *
      * Selector 11 (RegisterIoTaskCallback) and 12 (RegisterTaskMgmtCallback)
-     * keep their original semantics during the ringbuf transition:
-     * deliver task descriptors via asyncData[].  Step 5 of the ringbuf
-     * cutover decommissions these in favour of submission-ring traffic.
+     * are decommissioned (the handler returns kIOReturnUnsupported):
+     * task descriptors travel on the submission ring instead of
+     * asyncData[].
      */
     kSwiftISCSIDextRegisterIoTaskCallback     = 11,
     kSwiftISCSIDextRegisterTaskMgmtCallback   = 12,
@@ -142,7 +135,7 @@ enum SwiftISCSIDextSelector {
      *                (and at end-of-batch), so any DEXT-side producer
      *                that parked on scsiCmdWaitChan (because the
      *                submission ring was full at enqueue time) can
-     *                wake and retry.  (Wired in step 5.)
+     *                wake and retry.
      */
     kSwiftISCSIDextWakeCompletionDrainer      = 13,
     kSwiftISCSIDextWakeSubmissionProducers    = 14,
@@ -205,11 +198,10 @@ enum SwiftISCSIDextMemoryType {
      *         // validate pendingTasks[slot].active && taskTag matches
      *     }
      *
-     * This replaces the 2026-04-24 "kSwiftISCSIDextMemDataBufferBase + slot"
-     * scheme.  The slot scheme had a desync window where a stale completion
-     * for tag T1 (slot S) could be delivered after T1 completed and slot S
-     * was reused for T2 — the bridge could then map S and write into T2's
-     * buffer.  The full-tag scheme closes the race because T1's tag never
+     * A slot-indexed mapping scheme has a desync window where a stale
+     * completion for tag T1 (slot S) can be delivered after T1 completed
+     * and slot S was reused for T2 — the bridge could then map S and write
+     * into T2's buffer.  The full-tag scheme closes the race because T1's tag never
      * collides with T2's tag (32-bit space wraps in days at 24k IOPS), and
      * the DEXT-side validation atomically checks `taskTag == ivars->pendingTasks[slot].taskTag`
      * under stateLock.
@@ -225,7 +217,7 @@ enum SwiftISCSIDextMemoryType {
     kSwiftISCSIDextMemPerTaskBase          = 0x80000000u,
     kSwiftISCSIDextMemPerTaskMask          = 0x7FFFFFFFu,
 
-    /* Legacy shared-memory ring types — REMOVED 2026-04-25, reserved.
+    /* Legacy shared-memory ring types — REMOVED, reserved.
      * The DEXT returns kIOReturnUnsupported for any of these so older
      * bridges fail loudly. */
     kSwiftISCSIDextMemIoRingBuffer         = 0,   /* REMOVED */
@@ -487,9 +479,8 @@ typedef struct SwiftISCSIDextVhbaStatsSnapshot {
 } SwiftISCSIDextVhbaStatsSnapshot;
 
 /*
- * 2026-04-26 refactor — SwiftISCSIDextTargetInfo (the previous DEXT-internal
- * per-target metadata struct) is REMOVED.  Per-target state, lock, and
- * pending queues now live on SwiftISCSIDextTarget in the DEXT-internal
+ * There is no shared per-target metadata struct.  Per-target state and
+ * pending queues live on SwiftISCSIDextTarget in the DEXT-internal
  * header SwiftISCSIDextInternal.h.  SwiftISCSIDextTarget is NOT shared with
  * the bridge — it carries C++ types (std::atomic, std::unordered_map,
  * std::unique_ptr, IOLock*) that the userspace bridge cannot consume.

@@ -19,10 +19,9 @@ namespace {
 constexpr const char* kDriverServiceName = "SwiftISCSIDextVHBA";
 
 char kIpcQueueKey;
-/* kTaskCallbackQueueKey removed 2026-05-09: m_taskCallbackQueue
- * was deleted; callbacks now run inline on m_ipcQueue (the queue
- * IONotificationPort delivers onto), and unsafe failure paths
- * route to m_cleanupQueue. */
+/* There is no task-callback queue: callbacks run inline on m_ipcQueue
+ * (the queue IONotificationPort delivers onto), and unsafe failure
+ * paths route to m_cleanupQueue. */
 char kCleanupQueueKey;
 
 void copyPadded(char* dst, size_t dstLen, const std::string& src) {
@@ -255,8 +254,7 @@ bool DextBridge::setupNotificationPorts() {
             return false;
         }
     }
-    /* m_taskCallbackQueue removed 2026-05-09 (single-thread
-     * refactor): the upper-iSCSI-layer callback path runs inline
+    /* No task-callback queue: the upper-iSCSI-layer callback path runs inline
      * on m_ipcQueue (it just pushes into the iSCSI session's
      * m_cmdLowQueue and returns).  Failure paths that call
      * completeScsiCmd are routed to m_cleanupQueue to avoid
@@ -333,7 +331,6 @@ void DextBridge::teardownNotificationPorts() {
         dispatch_release(m_ipcQueue);
         m_ipcQueue = nullptr;
     }
-    /* m_taskCallbackQueue removed 2026-05-09 (single-thread refactor). */
     if (m_cleanupQueue) {
         if (dispatch_get_specific(&kCleanupQueueKey) != &kCleanupQueueKey) {
             dispatch_sync(m_cleanupQueue, ^{});
@@ -394,7 +391,7 @@ bool DextBridge::registerAsyncCallbacks() {
     };
 
     /* Legacy IO/task-mgmt async callbacks (selectors 11/12) are
-     * decommissioned with the ringbuf cutover — the DEXT now
+     * decommissioned — the DEXT
      * returns kIOReturnUnsupported.  Submission travels through
      * the shared submission ring instead.  Trampolines and
      * onIoTaskAsyncDecoded / onTaskMgmtAsyncDecoded remain
@@ -441,8 +438,8 @@ void DextBridge::dispatchTaskRequest(const DextTaskRequest& task,
     }
 
     /*
-     * 2026-05-09 single-thread refactor: removed the dispatch_async hop
-     * via m_taskCallbackQueue.  The callback path is:
+     * The callback runs inline (no dispatch_async hop).  The callback
+     * path is:
      *
      *   onDextTaskRequested -> postTaskToCmd
      *
@@ -500,8 +497,8 @@ void DextBridge::dispatchTaskMgmtRequest(const DextTaskMgmtRequest& task,
     }
 
     /*
-     * 2026-05-09 single-thread refactor: removed the dispatch_async hop
-     * via m_taskCallbackQueue.  Mgmt callback path mirrors the SCSI
+     * The callback runs inline (no dispatch_async hop).  Mgmt
+     * callback path mirrors the SCSI
      * task path — it just queues into the iSCSI session and returns.
      * No completion-ring write on exception, so no deadlock guard is
      * required for this variant.
@@ -521,8 +518,7 @@ void DextBridge::dispatchFailedTaskCompletion(uint32_t taskTag,
         return;
     }
     /*
-     * 2026-05-09 single-thread refactor: route to m_cleanupQueue
-     * (was m_taskCallbackQueue before the refactor).  We must NOT
+     * Route to m_cleanupQueue.  We must NOT
      * inline this on m_ipcQueue because completeScsiCmd writes to
      * the completion ring and can block on m_completionProducerCv
      * when the ring is full; the wake (onCompletionDrained) arrives
@@ -649,7 +645,7 @@ void DextBridge::onIoTaskAsyncDecoded(IOReturn result,
      *      the same m_cmdMutex.  Producer/consumer atomicity on the
      *      session queue is therefore fully covered.
      *
-     * 2026-05-09 single-thread refactor: dispatchTaskRequest now runs
+     * dispatchTaskRequest runs
      * the callback INLINE on m_ipcQueue (the queue we are already on,
      * since IONotificationPort delivers here).  This is safe because
      * the callback path is onDextTaskRequested -> postTaskToCmd, a
@@ -679,11 +675,11 @@ void DextBridge::onCompletionDrained(IOReturn result) {
 void DextBridge::onSubmissionWake(IOReturn result) {
     (void)result;
     /*
-     * 2026-05-09 single-thread refactor: this callback is delivered
+     * This callback is delivered
      * by IONotificationPort, which is wired to m_ipcQueue via
      * IONotificationPortSetDispatchQueue.  We are therefore ALREADY
-     * running on m_ipcQueue when this fires, so the previous
-     * dispatch_async(m_ipcQueue, ^{ drainSubmissionRing(); }) was a
+     * running on m_ipcQueue when this fires, so a
+     * dispatch_async(m_ipcQueue, ^{ drainSubmissionRing(); }) would be a
      * no-op self-redispatch.  Call drainSubmissionRing directly.
      */
     drainSubmissionRing();
@@ -745,8 +741,7 @@ void DextBridge::drainSubmissionRing() {
             req.cdb.assign(e.cdb, e.cdb + cdbLen);
 
             /* Cache for diagnostics on later acquireSlotMapping
-             * failures (matches the pre-ringbuf cache the
-             * onIoTaskAsyncDecoded path populated). */
+             * failures. */
             {
                 std::lock_guard<std::mutex> lock(m_inFlightMutex);
                 const auto inserted = m_inFlightTasks.emplace(req.taskTag, req);
@@ -1264,7 +1259,7 @@ bool DextBridge::createTarget(uint32_t targetId,
                               uint8_t deviceType,
                               uint8_t removable,
                               uint8_t readOnly) {
-    /* Architecture-review fix #3: gate via state + refcount.  If the
+    /* Gate via state + refcount.  If the
      * bridge is not Started (Stopped or Draining), refuse the call;
      * disconnectFromDriver's quiesce-wait now actually waits on this
      * counter, so an in-flight createTarget delays disconnect by its
@@ -1453,7 +1448,6 @@ bool DextBridge::completeScsiCmd(uint32_t taskTag,
                 /*
                  * Slot available — write + bump head.
                  *
-                 * Architect-review fix G (HIGH performance):
                  * producerEpoch uses RELEASE only.  The DEXT consumer
                  * is the sole reader at drain end (under ACQUIRE) so
                  * the acquire half of fetch_add is unnecessary.
@@ -1538,7 +1532,7 @@ void DextBridge::flushAsyncCompletions() {
 /* ------------------------------------------------------------------ */
 
 bool DextBridge::completeTaskMgmt(uint32_t mgmtTag, uint8_t response) {
-    /* Architecture-review fix #3: state + refcount gate. */
+    /* State + refcount gate. */
     ScopedCall guard(this);
     if (!guard.ok()) {
         char buf[128];
@@ -1681,12 +1675,12 @@ uint8_t* DextBridge::acquireSlotMapping(uint32_t taskTag,
     }
 
     /*
-     * Architect-review fix J (HIGH other): hold m_slotMapMutex across
-     * the entire acquire path — cache check, map call, insert.  The
-     * previous lock-release-map-relock pattern allowed two threads to
+     * Hold m_slotMapMutex across
+     * the entire acquire path — cache check, map call, insert.  A
+     * lock-release-map-relock pattern would allow two threads to
      * miss the cache concurrently, both call IOConnectMapMemory64,
-     * then race to insert; the second insert overwrote the first and
-     * leaked the first's mapping.
+     * then race to insert; the second insert would overwrite the first
+     * and leak the first's mapping.
      *
      * IOConnectMapMemory64 is called under the lock — yes that
      * serialises slot acquisitions across the bridge, but: (a) the

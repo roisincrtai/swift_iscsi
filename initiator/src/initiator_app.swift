@@ -36,7 +36,7 @@ final class SwiftISCSIInitiatorMenuController: NSObject, NSApplicationDelegate {
     private let mainWindowCloseDelegate = InitiatorMainWindowCloseDelegate()
     private var configuredWindowNumbers: Set<Int> = []
 
-    // 2026-04-25 — SIGINT/SIGTERM handlers (Option B+C in plan).
+    // SIGINT/SIGTERM handlers.
     // SwiftUI / NSApplication does NOT install a default trap for either
     // signal, so a Ctrl+C in the launching terminal (SIGINT) or a
     // `kill <pid>` from another shell (SIGTERM) would kill the process

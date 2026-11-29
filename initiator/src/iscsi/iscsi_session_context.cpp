@@ -108,7 +108,7 @@ static void logScsiCommandDetails(const ByteArray& cdb, uint64_t lun,
                                    uint32_t taskTag, uint32_t xferLen,
                                    bool isRead, bool isWrite)
 {
-    // [hot-path silenced 2026-04-21] This function emits one INFO line per
+    // [hot-path silenced] This function emits one INFO line per
     // SCSI command. At fio-verify rates (~thousands/sec) those lines pump
     // through the C→Swift log callback to DispatchQueue.main.async and flood
     // the SwiftUI log view, blocking the main thread. Every log emission
@@ -847,7 +847,7 @@ static void logScsiResponseDetails(uint32_t taskTag, const ScsiTaskResult& resul
             payloadIsZeroCopy ? " (zero-copy)" : "");
         // [hot-path silenced] IscsiLogger::instance()->info("SCSI", buf);
     } else {
-        // 2026-04-25 — decode the full CDB so the warn line names every
+        // Decode the full CDB so the warn line names every
         // field (page code, allocLen, LBA, etc.).  Otherwise a failure
         // like "INQUIRY -> CHECK_CONDITION" tells us nothing about
         // *which* INQUIRY (standard vs VPD page X vs Y) failed.
@@ -1738,24 +1738,23 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
         }
 
         /*
-         * 2026-04-23: cascade containment (option E).
+         * Cascade containment.
          *
-         * Previously: any single completeScsiCmd() Mach-IPC failure here
-         * triggered removeDextBridge(), which in turn invalidated the
+         * If a single completeScsiCmd() Mach-IPC failure here
+         * triggered removeDextBridge(), that would invalidate the
          * user-client for all *other* in-flight tasks — each of which
-         * subsequently hit kIOReturnBadArgument on their own completion
+         * would then hit kIOReturnBadArgument on its own completion
          * attempt and hit this same path, producing an N-way teardown
-         * cascade that killed the whole session (see the fio stress log
-         * from 2026-04-23 with tags 267568-267573).
+         * cascade that kills the whole session.
          *
-         * New posture: a per-task IPC failure is logged but treated as
+         * So a per-task IPC failure is logged but treated as
          * non-terminal.  The DEXT's drainPendingTasks path inside its
          * Close/Stop handler will still settle any tasks whose completion
          * genuinely did not reach the kernel, so correctness is
          * preserved.  Truly dead connections (physical disappearance of
          * the service, IOUserClient invalidation) will surface through
          * other channels (TCP teardown, explicit logout, subsequent
-         * callMethod() returning kIOReturnNotOpen) — we no longer
+         * callMethod() returning kIOReturnNotOpen) — we do not
          * amplify a single Mach blip into a whole-session event.
          */
         char buf[192];
@@ -1932,9 +1931,9 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
 
     if (isWrite && request.transferLength > 0) {
         /*
-         * 2026-04-24 zero-copy refactor: slotSize() returns the actual
+         * slotSize() returns the actual
          * per-task mapping size (or the VHBA-advertised 16 MiB cap if
-         * the mapping has not been acquired yet).  Under the new scheme
+         * the mapping has not been acquired yet).  So
          * transferLength cannot structurally exceed the VHBA limit, so
          * this check is effectively a belt-and-braces assert.
          */
@@ -2036,7 +2035,7 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
     // below instead of shadowing.
 
     /*
-     * 2026-11-28 (diskutil-hang fix): expire BEFORE the kernel does.
+     * Expire BEFORE the kernel does.
      *
      * request.timeoutMs is the kernel's own per-task timeout
      * (SCSIUserParallelTask::fTimeoutInMilliSec — 10 s for most
@@ -2106,10 +2105,10 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                             IscsiLogger::instance()->debug("DEXT", buf);
                         } else {
                             /*
-                             * 2026-04-23 cascade containment (option E).
+                             * Cascade containment.
                              * See comment in failTaskOnBridge above — a
-                             * single IPC failure is logged but no longer
-                             * tears down the whole bridge.
+                             * single IPC failure is logged but does not
+                             * tear down the whole bridge.
                              */
                             char buf[160];
                             std::snprintf(buf, sizeof(buf),
@@ -2184,8 +2183,8 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                                     IscsiLogger::instance()->debug("DEXT", buf);
                                 } else {
                                     /*
-                                     * 2026-04-23 cascade containment
-                                     * (option E).  See failTaskOnBridge
+                                     * Cascade containment.
+                                     * See failTaskOnBridge
                                      * for the full rationale — a single
                                      * IPC failure is logged but does not
                                      * tear down the bridge.

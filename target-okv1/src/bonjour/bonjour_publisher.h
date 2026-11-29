@@ -110,11 +110,11 @@ private:
 
 #ifdef __APPLE__
     /*
-     * `registerEntryLocked` was removed 2026-04-24: DNSServiceRegister
+     * DNSServiceRegister
      * must not be called under `m_mutex` on sandboxed macOS because the
      * first call can block on mDNSResponder XPC setup / Local Network
-     * privacy prompt, which used to freeze the GUI "Stop Portal" button.
-     * The runloop now snapshots the entry under the lock and does the
+     * privacy prompt, which would freeze the GUI "Stop Portal" button.
+     * The runloop snapshots the entry under the lock and does the
      * register inline without holding it.
      */
     void deregisterEntryLocked(Entry& entry);
@@ -137,13 +137,13 @@ private:
     std::atomic<bool> m_stopRequested{false};
 
     /*
-     * 2026-04-24: Runloop exit coordination.  `stop()` used to just call
-     * `std::thread::join()` which has no timeout.  In practice the
+     * Runloop exit coordination.  A plain
+     * `std::thread::join()` has no timeout.  In practice the
      * runloop can wedge inside DNSServiceRegister / DNSServiceProcessResult
      * on a sandboxed macOS target — the first register-call may block on
      * mDNSResponder XPC setup or the Local Network privacy prompt — and
-     * that made the GUI "Stop Portal" button unresponsive.  The runloop
-     * now publishes its exit via `m_threadExited` + `m_threadExitCv`, and
+     * that would make the GUI "Stop Portal" button unresponsive.  The runloop
+     * publishes its exit via `m_threadExited` + `m_threadExitCv`, and
      * `stop()` waits with a bounded timeout (see implementation) before
      * falling back to `detach()` so the UI never hangs.
      */
@@ -151,7 +151,7 @@ private:
     bool                    m_threadExited = false;
 
     /*
-     * 2026-04-24: set true iff `stop()` had to fall back to
+     * Set true iff `stop()` had to fall back to
      * `detach()` because the runloop did not exit in time.  Once true,
      * `start()` refuses to spawn a second runloop thread — doing so
      * would race with the orphan on `m_wakePipe` / `m_entries` and is

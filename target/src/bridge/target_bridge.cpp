@@ -137,7 +137,7 @@ extern "C" void swiftiscsi_runtime_stop_portal(void* handle) {
 
     TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
     std::lock_guard<std::mutex> guard(runtime->lock);
-    // 2026-04-24: tear down Bonjour COMPLETELY (stop the runloop thread
+    // Tear down Bonjour COMPLETELY (stop the runloop thread
     // too) before taking down the TCP portal.
     //
     // Previously we called `unpublishAll()` here, which only deregisters

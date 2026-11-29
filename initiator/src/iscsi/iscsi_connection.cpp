@@ -230,7 +230,7 @@ void IscsiConnection::disconnect() {
     }
 
     if (connection) {
-        /* 2026-04-25 (Plan C diagnostic) — log every disconnect.
+        /* Diagnostic — log every disconnect.
          * IscsiConnection::disconnect() is called from session teardown,
          * the destructor, error-recovery paths, and the user's "Disconnect"
          * UI action.  When ENXIO surfaces at the BSD layer, the timeline
@@ -418,16 +418,16 @@ bool IscsiConnection::readPdu(IscsiPdu& outPdu, std::string* error) {
                 : nullptr;
             if (!target || remainingCap < dataLen) {
                 /*
-                 * 2026-11-28 (diskutil-hang fix): DISCARD, don't drop
+                 * DISCARD, don't drop
                  * the connection.
                  *
                  * No destination means the task is already gone (we
                  * timed it out locally, or it was aborted), or the
                  * target sent an out-of-range offset.  Both are
-                 * per-task conditions.  Previously this returned false,
-                 * which disconnected the session and aborted EVERY
+                 * per-task conditions.  Returning false here would
+                 * disconnect the session and abort EVERY
                  * in-flight I/O on the LUN — one slow command during
-                 * diskutil's erase took the whole disk down with it.
+                 * diskutil's erase would take the whole disk down with it.
                  *
                  * Rule 1 still holds: the bytes are read off the socket
                  * into a fixed stack scratch and thrown away; no SCSI
@@ -550,7 +550,7 @@ bool IscsiConnection::readPdu(IscsiPdu& outPdu, std::string* error) {
                                               dataSegment.data(), dataLen);
         return true;
     } catch (const std::exception& ex) {
-        /* 2026-04-25 (Plan C diagnostic) — readPdu threw.  Common causes:
+        /* Diagnostic — readPdu threw.  Common causes:
          *   • peer reset (RST)         — std::system_error ECONNRESET
          *   • peer half-close (FIN)    — readExact throws "EOF" / 0 bytes
          *   • read timeout             — std::system_error ETIMEDOUT
@@ -575,7 +575,7 @@ bool IscsiConnection::sendPdu(const IscsiPdu& pdu, std::string* error) {
     }
 
     if (!connection || !connection->isConnected()) {
-        /* 2026-04-25 (Plan C diagnostic) — TCP transport unavailable.
+        /* Diagnostic — TCP transport unavailable.
          * If this fires for a SCSI PDU the upper SCSI layer is going to
          * fail the task, which cascades to ENXIO at the BSD layer.  Log
          * loudly so we can see "session went away here" in the timeline. */
@@ -697,7 +697,7 @@ bool IscsiConnection::sendPdu(const IscsiPdu& pdu, std::string* error) {
         connection->send(wireData.data(), wireData.size());
         return true;
     } catch (const std::exception& ex) {
-        /* 2026-04-25 (Plan C diagnostic) — TCP send threw.  Common causes
+        /* Diagnostic — TCP send threw.  Common causes
          * are EPIPE (peer reset), ECONNRESET, or an exception from the
          * digest path.  Surface so the caller-side timeline shows the
          * exact moment the wire broke. */
@@ -718,7 +718,7 @@ bool IscsiConnection::sendWireData(const ByteArray& wireData, std::string* error
     }
 
     if (!connection || !connection->isConnected()) {
-        /* 2026-04-25 (Plan C diagnostic) — same rationale as sendPdu(). */
+        /* Diagnostic — same rationale as sendPdu(). */
         IscsiLogger::instance()->error("Connection",
             "sendWireData — transport not active (TCP closed or never connected)");
         if (error) {
@@ -732,7 +732,7 @@ bool IscsiConnection::sendWireData(const ByteArray& wireData, std::string* error
         connection->send(wireData.data(), wireData.size());
         return true;
     } catch (const std::exception& ex) {
-        /* 2026-04-25 (Plan C diagnostic) — same rationale as sendPdu(). */
+        /* Diagnostic — same rationale as sendPdu(). */
         IscsiLogger::instance()->error("Connection",
             std::string("sendWireData — TCP send threw: ") + ex.what());
         if (error) {
