@@ -129,6 +129,11 @@ public:
 
     // Request disconnection
     void requestDisconnect();
+    // Set once the session wants its connection closed (after a login
+    // reject, a cold reset, a protocol error); the connection closes it.
+    bool disconnectRequested() const { return m_disconnectRequested.load(); }
+    // Answers a PDU with a Reject (RFC 7143 §11.17); the BHS is echoed.
+    void rejectPdu(const uint8_t* bhs, uint8_t reason);
 
     // NOP keep-alive timer (called by SessionContext timer thread)
     void onNopTimerFired();
@@ -171,6 +176,7 @@ private:
     uint32_t m_expCmdSN;
     uint32_t m_maxCmdSN;
     uint32_t m_maxRecvDataSegmentLength;
+    std::atomic<bool> m_disconnectRequested{false};
     uint32_t m_maxBurstLength;
     uint32_t m_firstBurstLength;
     bool m_initialR2T;

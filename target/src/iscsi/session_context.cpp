@@ -117,7 +117,7 @@ bool SessionContext::attachConnection(SOCKET_TYPE socketFd,
 
     try {
         std::lock_guard<std::mutex> guard(m_connectionMutex);
-        m_connection = std::make_unique<IscsiTargetConnection>(socketFd, nullptr, peerAddr, peerPort, localAddr);
+        m_connection = std::make_unique<IscsiTargetConnection>(socketFd, m_session.get(), peerAddr, peerPort, localAddr);
         m_connection->setPduReceivedCallback([this](const IscsiPdu& pdu) {
             enqueuePdu(pdu);
         });
@@ -182,6 +182,10 @@ void SessionContext::commandLoop() {
             log("Session", std::string("CMD loop exception: ") + e.what());
         } catch (...) {
             log("Session", "CMD loop exception");
+        }
+        // Login reject, cold reset, protocol error: the session is done.
+        if (m_session->disconnectRequested()) {
+            closeConnection();
         }
     }
 }

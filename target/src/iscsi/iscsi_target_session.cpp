@@ -240,9 +240,20 @@ void IscsiTargetSession::onConnectionRestored() {
 }
 
 void IscsiTargetSession::requestDisconnect() {
+    m_disconnectRequested = true;
+}
+
+void IscsiTargetSession::rejectPdu(const uint8_t* bhs, uint8_t reason) {
+    IscsiPdu reject = IscsiPdu::createReject();
+    reject.setFlags(0x80);
+    reject.setResponse(reason);                 // Reason, byte 2
+    reject.setInitiatorTaskTag(0xFFFFFFFF);
+    reject.setStatSN(nextStatSN());
+    reject.setExpCmdSN(m_expCmdSN);
+    reject.setMaxCmdSN(m_maxCmdSN);
+    reject.setDataSegment(ByteArray(bhs, bhs + 48));
     if (m_sendCallback) {
-        // Build logout request (optional, just close)
-        // For now, the Swift layer will handle TCP close
+        m_sendCallback(serializePduForWire(reject));
     }
 }
 
@@ -334,6 +345,16 @@ void IscsiTargetSession::onPduReceived(const IscsiPdu& pdu) {
         IscsiLogger::instance()->info("PDU-Recv", buf);
     }
 
+    // Before Full Feature Phase only Login (and Logout) may arrive; anything
+    // else, garbage included, ends the connection (RFC 7143 §6.3).
+    if (state() != SessionState::LoggedIn && opcode != IscsiOpcode::LOGIN_REQ &&
+        opcode != IscsiOpcode::LOGOUT_REQ) {
+        log("Error", "PDU opcode " + std::to_string(static_cast<int>(opcode)) +
+                     " before login: closing the connection");
+        requestDisconnect();
+        return;
+    }
+
     // Advance command window for non-immediate PDUs
     if (state() == SessionState::LoggedIn && !pdu.isImmediate() &&
         opcode != IscsiOpcode::DATA_OUT && opcode != IscsiOpcode::LOGIN_REQ) {
@@ -369,9 +390,12 @@ void IscsiTargetSession::onPduReceived(const IscsiPdu& pdu) {
             handleTaskManagement(pdu);
         }
         break;
-    default:
+    default: {
         log("Error", "Unhandled iSCSI opcode: " + std::to_string(opcode));
+        ByteArray raw = pdu.serialize();
+        if (raw.size() >= 48) rejectPdu(raw.data(), 0x05);   // Command not supported
         break;
+    }
     }
 }
 
@@ -410,7 +434,7 @@ void IscsiTargetSession::handleLoginRequest(const IscsiPdu& pdu) {
         }
     }
 
-    if (versionMax < 0x00) {
+    if (versionMin > 0x00) {                    // only version 0 exists (RFC 7143)
         log("Login", "Version mismatch");
         IscsiPdu response = createLoginResponse(pdu, 2, 5, pdu.currentStage(), pdu.nextStage(), false);
         if (m_sendCallback) {
@@ -452,6 +476,33 @@ void IscsiTargetSession::handleLoginRequest(const IscsiPdu& pdu) {
         char buf[128];
         snprintf(buf, sizeof(buf), "Initiator CSG=%u, NSG=%u, T=%d", initiatorCSG, initiatorNSG, initiatorTransit ? 1 : 0);
         IscsiLogger::instance()->debug("Login", buf);
+    }
+
+    // First login PDU: required keys and a target we serve (RFC 7143 §11.13.5).
+    if (m_currentLoginStage == LoginStage::SecurityNegotiation && m_initiatorName.empty()
+        && initiatorCSG != static_cast<uint8_t>(LoginStage::FullFeaturePhase)) {
+        uint8_t detail = 0;
+        const bool discovery = params.count("SessionType") && params.at("SessionType") == "Discovery";
+        if (!params.count("InitiatorName") || params.at("InitiatorName").empty()) {
+            detail = 7;                                             // missing parameter
+        } else if (!discovery) {
+            auto t = params.find("TargetName");
+            if (t == params.end() || t->second.empty()) {
+                detail = 7;
+            } else if (std::find(m_availableTargetNames.begin(), m_availableTargetNames.end(), t->second)
+                       == m_availableTargetNames.end()) {
+                detail = 3;                                         // target not found
+            }
+        }
+        if (detail) {
+            IscsiPdu response = createLoginResponse(pdu, 2, detail, initiatorCSG, initiatorCSG, false);
+            if (m_sendCallback) {
+                m_sendCallback(serializePduForWire(response));
+            }
+            log("Login", std::string("Login rejected: ") + (detail == 3 ? "target not found" : "missing InitiatorName or TargetName"));
+            requestDisconnect();
+            return;
+        }
     }
 
     // Handle login stages
@@ -2814,6 +2865,16 @@ void IscsiTargetSession::handleNopOut(const IscsiPdu& pdu) {
         IscsiPdu response = IscsiPdu::createNopIn();
         response.setFlags(0x80);
         response.setInitiatorTaskTag(itt);
+        {
+            const uint8_t* l = pdu.lun();
+            uint64_t v = 0;
+            for (int i = 0; i < 8; i++) v = (v << 8) | l[i];
+            response.setLun(v);
+        }
+        // A ping's data comes back unchanged (RFC 7143 §11.19.4).
+        if (pdu.dataSegmentLength() > 0) {
+            response.setDataSegment(pdu.dataSegment());
+        }
         response.setTargetTransferTag(0xFFFFFFFF);
         response.setStatSN(nextStatSN());
         response.setExpCmdSN(m_expCmdSN);

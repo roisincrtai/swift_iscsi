@@ -121,25 +121,47 @@ bool IscsiTargetConnection::readPdu() {
                    (static_cast<uint32_t>(p[3]) << 24);
         };
 
-        // Step 1: Read 48-byte BHS
+        // Step 1: Read 48-byte BHS (+ any AHS, which the digest covers too).
         uint8_t bhsBuffer[ISCSI_BHS_SIZE];
         m_tcpConnection->readExact(bhsBuffer, ISCSI_BHS_SIZE);
+        ByteArray header(bhsBuffer, bhsBuffer + ISCSI_BHS_SIZE);
+        const uint32_t ahsLen = static_cast<uint32_t>(bhsBuffer[4]) * 4;
+        if (ahsLen > 0) {
+            header.resize(ISCSI_BHS_SIZE + ahsLen);
+            m_tcpConnection->readExact(header.data() + ISCSI_BHS_SIZE, ahsLen);
+        }
 
         // Step 2: Optional header digest on the wire immediately follows BHS.
         if (m_headerDigestEnabled) {
             std::array<uint8_t, 4> digestBytes{};
             m_tcpConnection->readExact(digestBytes.data(), digestBytes.size());
             const uint32_t received = readLE32(digestBytes.data());
-            const uint32_t computed = IscsiPdu::computeCRC32C(bhsBuffer, ISCSI_BHS_SIZE);
+            const uint32_t computed = IscsiPdu::computeCRC32C(header.data(), header.size());
             if (received != computed) {
-                return true; // Drop malformed PDU but keep connection alive.
+                // The lengths in this header cannot be trusted, so the stream
+                // is lost: drop the connection (RFC 7143 §7.8, ERL 0).
+                IscsiLogger::instance()->warn("Connection", "Header digest error: closing the connection");
+                return false;
             }
         }
+
+        // (PDUs other than Login before Full Feature Phase are refused by the
+        // session, which sees them in order with the login exchange.)
 
         // Step 3: Parse data segment length from bytes 5-7 (big-endian 3-byte value)
         uint32_t dataLen = (static_cast<uint32_t>(bhsBuffer[5]) << 16) |
                           (static_cast<uint32_t>(bhsBuffer[6]) << 8) |
                           static_cast<uint32_t>(bhsBuffer[7]);
+
+        // A data segment longer than this side ever accepts is a protocol
+        // error, not a reason to allocate up to 16 MiB per connection.
+        const uint32_t limit = std::max<uint32_t>(
+            m_session ? m_session->maxRecvDataSegmentLength() : 0, 262144) + 65536;
+        if (dataLen > limit) {
+            IscsiLogger::instance()->warn("Connection", "Data segment of " + std::to_string(dataLen) +
+                                          " bytes exceeds " + std::to_string(limit) + ": closing the connection");
+            return false;
+        }
 
         // Step 4: Calculate padding
         uint32_t padding = (4 - (dataLen % 4)) % 4;
@@ -158,7 +180,11 @@ bool IscsiTargetConnection::readPdu() {
             const uint32_t received = readLE32(digestBytes.data());
             const uint32_t computed = IscsiPdu::computeCRC32C(dataSegment.data(), totalDataAndPadding);
             if (received != computed) {
-                return true; // Drop malformed PDU but keep connection alive.
+                // Discard the PDU and say so (RFC 7143 §7.8): Reject with
+                // reason Data (payload) Digest Error; the initiator retries.
+                IscsiLogger::instance()->warn("Connection", "Data digest error: PDU rejected");
+                if (m_session) m_session->rejectPdu(bhsBuffer, 0x02);
+                return true;
             }
         }
 
@@ -172,7 +198,8 @@ bool IscsiTargetConnection::readPdu() {
             m_session->onPduReceived(pdu);
         }
 
-        return true;
+        // The session asked to close (login reject, cold reset, ...).
+        return !(m_session && m_session->disconnectRequested());
 
     } catch (const std::runtime_error& e) {
         // Connection closed or I/O error
