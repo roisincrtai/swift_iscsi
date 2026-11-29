@@ -1,256 +1,317 @@
-#!/bin/zsh
-#
-# distribute.sh — build Cetus iSCSI Initiator and Target for the Mac App Store
-# and produce, for each, a signed .app and a signed installer .pkg ready to
-# upload to App Store Connect (Transporter, or `xcrun altool --upload-package`).
-#
-# Steps: Release build (CMake) → copy the apps to build/appstore/ → embed the
-# driver extension into the initiator → embed provisioning profiles → sign the
-# driver, then the apps, with your distribution identity → productbuild a
-# signed .pkg → verify.  Nothing is installed.
-#
-# Usage:
-#   src/scripts/macos/distribute.sh [options]
-#
-# Options (or the environment variables in brackets):
-#   --initiator-profile FILE   provisioning profile for com.cetuslab.cetusiscsi.initiator     [INITIATOR_PROFILE]
-#   --driver-profile FILE      provisioning profile for com.cetuslab.cetusiscsi.initiator.dext.vhba [DRIVER_PROFILE]
-#   --target-profile FILE      provisioning profile for com.cetuslab.cetusiscsi.target        [TARGET_PROFILE]
-#   --app-identity NAME|HASH   "Apple Distribution: …" or "3rd Party Mac Developer Application: …" [APP_IDENTITY]
-#   --installer-identity NAME|HASH  "3rd Party Mac Developer Installer: …" / "Mac Installer Distribution: …" [INSTALLER_IDENTITY]
-#   --build NUMBER             CFBundleVersion for this upload (must grow with every upload) [BUILD_NUMBER]
-#   --only initiator|target    package one app
-#   --skip-build               use the existing build/unsigned/ output
-#   --check                    verify profiles, identities and entitlements only
-#   --unsigned-test            no profiles or certificates: ad-hoc signed apps and an
-#                              unsigned .pkg, to test the packaging steps (not uploadable)
-#
-# Identities default to the first matching certificate in your keychain.
-# Profiles come from the Certificates, Identifiers & Profiles page of your
-# Apple Developer account ("Mac App Store Connect" distribution profiles).
-# The driver profile must carry the DriverKit entitlements Apple granted for
-# the driver's bundle ID.
-
+#!/bin/bash
+# distribute.sh — release builds of Cetus iSCSI Target and Initiator.
+# (Run with bash, sh or ./ — it re-runs itself under bash.)
+if [ -z "${BASH_VERSION:-}" ] || (shopt -oq posix) 2>/dev/null; then exec /bin/bash "$0" "$@"; fi
+set +x
 set -euo pipefail
+umask 077
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-BUILD_DIR="${BUILD_DIR:-$REPO_ROOT/build}"
-CMAKE_BUILD_DIR="${CMAKE_BUILD_DIR:-$BUILD_DIR/cmake-appstore}"
-OUT="$BUILD_DIR/appstore"
+usage() {
+    cat <<'EOF'
+Usage: distribute.sh [TARGET-NOTARY INITIATOR-NOTARY DRIVER-NOTARY]
+       distribute.sh --method direct [--only target|initiator] [TARGET-NOTARY INITIATOR-NOTARY DRIVER-NOTARY]
+       distribute.sh [--method appstore] [--only target|initiator] [--package-only]
+       distribute.sh [--method appstore] --validate-only package.pkg
 
-INITIATOR_ID="com.cetuslab.cetusiscsi.initiator"
-DRIVER_ID="com.cetuslab.cetusiscsi.initiator.dext.vhba"
-TARGET_ID="com.cetuslab.cetusiscsi.target"
-INITIATOR_APP="Cetus iSCSI Initiator.app"
-TARGET_APP="Cetus iSCSI Target.app"
-DRIVER_BUNDLE="$DRIVER_ID.dext"
-INITIATOR_ENT="$REPO_ROOT/src/initiator/CetusISCSI-Initiator.entitlements"
-TARGET_ENT="$REPO_ROOT/src/target/CetusISCSI-Target.entitlements"
-DRIVER_ENT="$REPO_ROOT/src/driver/macos/CetusISCSIDext/CetusISCSIDext.entitlements"
+With no method, the script runs both distribution methods.
 
-INITIATOR_PROFILE="${INITIATOR_PROFILE:-}"
-DRIVER_PROFILE="${DRIVER_PROFILE:-}"
-TARGET_PROFILE="${TARGET_PROFILE:-}"
-APP_IDENTITY="${APP_IDENTITY:-}"
-INSTALLER_IDENTITY="${INSTALLER_IDENTITY:-}"
-BUILD_NUMBER="${BUILD_NUMBER:-}"
-ONLY=""
-SKIP_BUILD=0
-CHECK_ONLY=0
-UNSIGNED_TEST=0
+The direct method exports each app signed with Developer ID, has Apple
+notarize it and staples the ticket, and writes a ZIP per app under
+build/dist/direct.  Each component is notarized with its own notarytool
+Keychain profile (xcrun notarytool store-credentials): the target app, the
+initiator app, and the VHBA driver inside the initiator.  Defaults:
+swift-iscsi-target-notary swift-iscsi-initiator-notary swift-iscsi-vhba-notary.
 
-say()  { print -P "%F{green}[distribute]%f $*"; }
-warn() { print -P "%F{yellow}[distribute]%f $*" >&2; }
-die()  { print -P "%F{red}[distribute]%f $*" >&2; exit 1; }
+The appstore method exports an installer package per app under
+build/dist/app-connect, and validates it when all three API key settings
+are supplied.
 
+Signing is automatic: Xcode fetches the certificates and provisioning
+profiles from the account signed in to Xcode (or from the API key).
+
+Environment:
+  CETUS_STORE_TEAM_ID       Override the Apple Developer team selected in Xcode
+  CETUS_STORE_KEY_ID        App Store Connect team API key ID
+  CETUS_STORE_ISSUER_ID     App Store Connect issuer ID
+  CETUS_STORE_KEY_PATH      Path to the .p8 key outside the repository
+  CETUS_ISCSI_BUILD_NUMBER  Bundle build number (default: the Info.plist value)
+  CETUS_STORE_KEEP_LOGS     Set to 1 to retain private diagnostic logs
+  CETUS_SKIP_BUILD          Set to 1 to package the existing build/unsigned output
+
+--package-only skips validation and selects appstore when --method is omitted.
+EOF
+}
+
+fail() {
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
+mode=auto
+package=
+method=
+only=
+notary_target=swift-iscsi-target-notary
+notary_initiator=swift-iscsi-initiator-notary
+notary_driver=swift-iscsi-vhba-notary
+args=()
 while (( $# )); do
     case "$1" in
-        --initiator-profile) INITIATOR_PROFILE="$2"; shift 2 ;;
-        --driver-profile)    DRIVER_PROFILE="$2"; shift 2 ;;
-        --target-profile)    TARGET_PROFILE="$2"; shift 2 ;;
-        --app-identity)      APP_IDENTITY="$2"; shift 2 ;;
-        --installer-identity) INSTALLER_IDENTITY="$2"; shift 2 ;;
-        --build)             BUILD_NUMBER="$2"; shift 2 ;;
-        --only)              ONLY="$2"; shift 2 ;;
-        --skip-build)        SKIP_BUILD=1; shift ;;
-        --check)             CHECK_ONLY=1; shift ;;
-        --unsigned-test)     UNSIGNED_TEST=1; shift ;;
-        -h|--help)           sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-        *) die "unknown option $1 (see --help)" ;;
+        --method)
+            case "${2:-}" in direct|appstore) method=$2; shift 2 ;; *) usage >&2; exit 2 ;; esac ;;
+        --only)
+            case "${2:-}" in target|initiator) only=$2; shift 2 ;; *) usage >&2; exit 2 ;; esac ;;
+        --help|-h) usage; exit 0 ;;
+        --package-only) mode=package; method=${method:-appstore}; shift ;;
+        --validate-only)
+            [[ $# == 2 ]] || { usage >&2; exit 2; }
+            mode=validate
+            method=${method:-appstore}
+            [[ "$method" == appstore ]] || fail "Validation requires a Mac App Store package."
+            [[ "$2" == *.pkg && -f "$2" ]] || fail "Provide an existing installer package."
+            package=$(cd -- "$(dirname -- "$2")" && pwd -P)/$(basename -- "$2")
+            shift 2 ;;
+        -*) usage >&2; exit 2 ;;
+        *) args+=("$1"); shift ;;
     esac
 done
-[[ -z "$ONLY" || "$ONLY" == initiator || "$ONLY" == target ]] || die "--only takes initiator or target"
-want() { [[ -z "$ONLY" || "$ONLY" == "$1" ]]; }
-
-# ---------------------------------------------------------------- identities
-
-pick_identity() {   # pick_identity POLICY PREFIX… → SHA-1 of the first match
-    local policy=$1; shift
-    local list; list=$(security find-identity -v -p "$policy" 2>/dev/null || true)
-    local p line
-    for p in "$@"; do
-        line=$(print -r -- "$list" | grep "\"$p" | grep -v CSSMERR_TP_CERT_REVOKED | head -1 || true)
-        [[ -n "$line" ]] && { print -r -- "$line" | awk '{print $2}'; return 0; }
-    done
-    return 1
-}
-if (( UNSIGNED_TEST )); then
-    APP_IDENTITY="-"; INSTALLER_IDENTITY=""
+if (( ${#args[@]} )); then
+    [[ ${#args[@]} == 3 && "$method" != appstore && "$mode" == auto ]] || { usage >&2; exit 2; }
+    notary_target=${args[0]}; notary_initiator=${args[1]}; notary_driver=${args[2]}
 fi
-if [[ -z "$APP_IDENTITY" ]]; then
-    APP_IDENTITY=$(pick_identity codesigning "Apple Distribution:" "3rd Party Mac Developer Application:") ||
-        die "no Apple Distribution certificate in the keychain (pass --app-identity)"
+method=${method:-both}
+
+root=$(cd -- "$(dirname -- "$0")/../../.." && pwd -P)
+if [[ "$method" == both ]]; then
+    status=0
+    only_args=(); [[ -n "$only" ]] && only_args=(--only "$only")
+    printf 'Direct distribution\n'
+    "$root/src/scripts/macos/distribute.sh" --method direct "${only_args[@]}" \
+        "$notary_target" "$notary_initiator" "$notary_driver" || status=1
+    printf '\nMac App Store distribution\n'
+    CETUS_SKIP_BUILD=1 "$root/src/scripts/macos/distribute.sh" --method appstore "${only_args[@]}" || status=1
+    exit "$status"
 fi
-if [[ -z "$INSTALLER_IDENTITY" ]] && (( ! UNSIGNED_TEST )); then
-    INSTALLER_IDENTITY=$(pick_identity basic "3rd Party Mac Developer Installer:" "Mac Installer Distribution:") ||
-        die "no Mac Installer Distribution certificate in the keychain (pass --installer-identity)"
+want() { [[ -z "$only" || "$only" == "$1" ]]; }
+
+key_id=${CETUS_STORE_KEY_ID:-}
+issuer=${CETUS_STORE_ISSUER_ID:-}
+key=${CETUS_STORE_KEY_PATH:-}
+if [[ "$mode" == validate || ( -n "$key_id" && -n "$issuer" && -n "$key" ) ]]; then
+    [[ "$key_id" =~ ^[A-Z0-9]+$ && "$issuer" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ && -r "$key" ]] ||
+        fail "Set the App Store Connect key ID, issuer ID, and readable private key path."
+    key=$(/usr/bin/realpath "$key")
+    [[ "$key" != "$root/"* ]] || fail "Keep the App Store Connect key outside the repository."
+else
+    key=
 fi
 
-# ---------------------------------------------------------------- profiles
-
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-
-profile_plist() {   # decoded profile → plist file
-    local profile=$1 out="$TMP/$(basename "$1").plist"
-    [[ -f "$profile" ]] || die "profile not found: $profile"
-    security cms -D -i "$profile" > "$out" 2>/dev/null || die "cannot decode $profile"
-    print -r -- "$out"
-}
-pl() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null; }
-
-# check_profile PROFILE BUNDLE_ID ENTITLEMENTS_FILE → team id
-check_profile() {
-    local profile=$1 bundle=$2 ent=$3
-    local p; p=$(profile_plist "$profile")
-    local team; team=$(pl "$p" "TeamIdentifier:0")
-    local appid; appid=$(pl "$p" "Entitlements:com.apple.application-identifier")
-    [[ "$appid" == "$team.$bundle" ]] ||
-        die "$(basename "$profile") is for $appid, not $team.$bundle"
-    local expires; expires=$(pl "$p" "ExpirationDate")
-    say "  $(basename "$profile"): $appid, expires $expires"
-    # Every entitlement the binary asks for must be granted by the profile.
-    local key
-    for key in $(/usr/libexec/PlistBuddy -c "Print" "$ent" | sed -n 's/^    \([a-zA-Z0-9._-]*\) = .*/\1/p'); do
-        [[ "$key" == com.apple.security.* ]] && continue      # sandbox keys need no grant
-        pl "$p" "Entitlements:$key" >/dev/null ||
-            die "$(basename "$profile") does not grant $key (requested by $(basename "$ent"))"
-    done
-    # user-client access must name the driver the app embeds.
-    if [[ "$bundle" == "$INITIATOR_ID" ]]; then
-        local uc; uc=$(/usr/libexec/PlistBuddy -c "Print :com.apple.developer.driverkit.userclient-access:0" "$ent" 2>/dev/null || true)
-        [[ "$uc" == "$DRIVER_ID" ]] ||
-            die "$(basename "$ent"): com.apple.developer.driverkit.userclient-access is \"$uc\", but the driver is $DRIVER_ID"
+team=${CETUS_STORE_TEAM_ID:-}
+if [[ "$mode" != validate ]]; then
+    if [[ -z "$team" ]]; then
+        team=$(/usr/bin/defaults read com.apple.dt.Xcode IDEProvisioningTeamManagerLastSelectedTeamID 2>/dev/null) || team=
+        if [[ ! "$team" =~ ^[A-Z0-9]{10}$ ]]; then
+            team=$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null |
+                /usr/bin/sed -nE '/"(Apple Distribution|Developer ID Application):/s/.* \(([A-Z0-9]{10})\)".*/\1/p' |
+                /usr/bin/sort -u | /usr/bin/head -1) || team=
+        fi
     fi
-    print -r -- "$team"
+    [[ "$team" =~ ^[A-Z0-9]{10}$ ]] ||
+        fail "Select your Apple Developer team in Xcode or set CETUS_STORE_TEAM_ID to its team ID."
+fi
+
+work=$(/usr/bin/mktemp -d /tmp/cetus-iscsi-distribute.XXXXXXXX)
+cleanup() {
+    if [[ "${CETUS_STORE_KEEP_LOGS:-}" == 1 ]]; then
+        printf 'Private diagnostic logs: %s\n' "$work/logs" >&2
+    else
+        /bin/rm -rf "${work:?}/logs"
+    fi
+    /bin/rm -rf "${work:?}/archives" "${work:?}/export" "${work:?}/private_keys"
+    /bin/rm -f "${work:?}/ExportOptions.plist"
+    /bin/rmdir "$work" 2>/dev/null || true
+}
+trap cleanup EXIT
+mkdir "$work/logs"
+
+run() {
+    local phase=$1
+    shift
+    printf '%s\n' "$phase"
+    if ! "$@" > "$work/logs/$phase.log" 2>&1; then
+        fail "$phase failed. Set CETUS_STORE_KEEP_LOGS=1 to keep the diagnostic output locally."
+    fi
 }
 
-say "Checking identities and profiles"
-say "  app identity: $APP_IDENTITY"
-say "  installer identity: ${INSTALLER_IDENTITY:-none (unsigned test)}"
-if (( UNSIGNED_TEST )); then
-    warn "unsigned test: profiles are not checked and the packages cannot be uploaded"
-elif want initiator; then
-    [[ -n "$INITIATOR_PROFILE" && -n "$DRIVER_PROFILE" ]] || die "--initiator-profile and --driver-profile are required"
-    TEAM=$(check_profile "$INITIATOR_PROFILE" "$INITIATOR_ID" "$INITIATOR_ENT" | tail -1)
-    check_profile "$DRIVER_PROFILE" "$DRIVER_ID" "$DRIVER_ENT" >/dev/null
+validate() {
+    mkdir -p "$work/private_keys"
+    ln -sf "$key" "$work/private_keys/AuthKey_$key_id.p8"
+    run "Validate-$(basename "$1" .pkg)" /usr/bin/env API_PRIVATE_KEYS_DIR="$work/private_keys" /usr/bin/xcrun altool \
+        --validate-app -f "$1" -t macos --apiKey "$key_id" --apiIssuer "$issuer"
+    printf 'App Store validation passed: %s\n' "$(basename "$1")"
+}
+
+if [[ "$mode" == validate ]]; then
+    validate "$package"
+    exit 0
 fi
-if (( ! UNSIGNED_TEST )) && want target; then
-    [[ -n "$TARGET_PROFILE" ]] || die "--target-profile is required"
-    TEAM=$(check_profile "$TARGET_PROFILE" "$TARGET_ID" "$TARGET_ENT" | tail -1)
-fi
-(( CHECK_ONLY )) && { say "Profiles, identities and entitlements are consistent."; exit 0; }
 
 # ---------------------------------------------------------------- build
 
-if (( ! SKIP_BUILD )); then
-    say "Building (Release)"
-    cmake -S "$REPO_ROOT" -B "$CMAKE_BUILD_DIR" -G Xcode -DCODE_SIGN_IDENTITY=- -DENABLE_POSIX_ISTGT=OFF >/dev/null
-    local_targets=()
-    want initiator && local_targets+=(CetusISCSI-Initiator)
-    want target && local_targets+=(CetusISCSI-Target)
-    cmake --build "$CMAKE_BUILD_DIR" --config Release --target "${local_targets[@]}" -- -quiet
+unsigned="$root/build/unsigned"
+initiator_app="Cetus iSCSI Initiator.app"
+target_app="Cetus iSCSI Target.app"
+driver_id=com.cetuslab.cetusiscsi.initiator.dext.vhba
+driver_bundle="$driver_id.dext"
+initiator_ent="$root/src/initiator/CetusISCSI-Initiator.entitlements"
+target_ent="$root/src/target/CetusISCSI-Target.entitlements"
+driver_ent="$root/src/driver/macos/CetusISCSIDext/CetusISCSIDext.entitlements"
+
+if [[ "${CETUS_SKIP_BUILD:-}" != 1 ]]; then
+    targets=()
+    want initiator && targets+=(CetusISCSI-Initiator)
+    want target && targets+=(CetusISCSI-Target)
+    run Configure cmake -S "$root" --preset macos -DENABLE_POSIX_ISTGT=OFF -DCODE_SIGN_IDENTITY=- \
+        "-DCETUSISCSI_DEXT_ARCHS=arm64 arm64e x86_64"
+    run Build cmake --build "$root/build/artifacts" --config Release --target "${targets[@]}"
+fi
+if want target; then
+    [[ -d "$unsigned/$target_app" ]] || fail "No $target_app in build/unsigned."
+fi
+if want initiator; then
+    [[ -d "$unsigned/$initiator_app" ]] || fail "No $initiator_app in build/unsigned."
+    [[ -d "$unsigned/$driver_bundle" ]] || fail "No $driver_bundle in build/unsigned."
 fi
 
-# ---------------------------------------------------------------- sign + package
+# ---------------------------------------------------------------- archive and export
 
-# entitlements_for ENT PROFILE → ENT plus the identifiers the profile assigns
-entitlements_for() {
-    local ent=$1 profile=$2 out="$TMP/$(basename "$1")"
-    if [[ -z "$profile" ]]; then print -r -- "$ent"; return; fi
-    local p; p=$(profile_plist "$profile")
-    cp "$ent" "$out"
-    local key
-    for key in com.apple.application-identifier com.apple.developer.team-identifier; do
-        /usr/libexec/PlistBuddy -c "Delete :$key" "$out" >/dev/null 2>&1 || true
-        /usr/libexec/PlistBuddy -c "Add :$key string $(pl "$p" "Entitlements:$key")" "$out"
-    done
-    print -r -- "$out"
+export_method=developer-id
+[[ "$method" == appstore ]] && export_method=app-store-connect
+auth=(-allowProvisioningUpdates)
+if [[ -n "$key" ]]; then
+    auth+=(-authenticationKeyPath "$key" -authenticationKeyID "$key_id" -authenticationKeyIssuerID "$issuer")
+fi
+/usr/bin/plutil -create xml1 "$work/ExportOptions.plist"
+/usr/bin/plutil -insert method -string "$export_method" "$work/ExportOptions.plist"
+/usr/bin/plutil -insert destination -string export "$work/ExportOptions.plist"
+/usr/bin/plutil -insert teamID -string "$team" "$work/ExportOptions.plist"
+/usr/bin/plutil -insert signingStyle -string automatic "$work/ExportOptions.plist"
+
+# The CMake build makes unsigned apps; the driver is built from its own
+# Xcode project.  Each app is staged (driver embedded in the initiator),
+# signed locally with its entitlements, and wrapped in an .xcarchive, so
+# Xcode's export signs it, and the driver inside it, for distribution.
+stage_and_export() {   # stage_and_export APP_NAME BUNDLE_ID ENTITLEMENTS SCHEME
+    local name=$1 bundle_id=$2 ent=$3 scheme=$4
+    local archive="$work/archives/$scheme.xcarchive"
+    local app="$archive/Products/Applications/$name"
+    mkdir -p "$archive/Products/Applications"
+    /usr/bin/ditto --norsrc --noextattr --noqtn "$unsigned/$name" "$app"
+    local info="$app/Contents/Info.plist"
+    if [[ -n "${CETUS_ISCSI_BUILD_NUMBER:-}" ]]; then
+        /usr/bin/plutil -replace CFBundleVersion -string "$CETUS_ISCSI_BUILD_NUMBER" "$info"
+    fi
+    if [[ "$bundle_id" == com.cetuslab.cetusiscsi.initiator ]]; then
+        local sysext="$app/Contents/Library/SystemExtensions"
+        mkdir -p "$sysext"
+        /usr/bin/ditto --norsrc --noextattr --noqtn "$unsigned/$driver_bundle" "$sysext/$driver_bundle"
+        if [[ -n "${CETUS_ISCSI_BUILD_NUMBER:-}" ]]; then
+            /usr/bin/plutil -replace CFBundleVersion -string "$CETUS_ISCSI_BUILD_NUMBER" "$sysext/$driver_bundle/Info.plist"
+        fi
+        run "Sign-driver" /usr/bin/codesign --force --sign - --options runtime --entitlements "$driver_ent" "$sysext/$driver_bundle"
+    fi
+    /usr/bin/xattr -cr "$app"
+    # Hardened runtime (notarization requires it; export keeps these options).
+    run "Sign-$scheme" /usr/bin/codesign --force --sign - --options runtime --entitlements "$ent" "$app"
+    local version build plist="$archive/Info.plist"
+    version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$info")
+    build=$(/usr/bin/plutil -extract CFBundleVersion raw "$info")
+    /usr/bin/plutil -create xml1 "$plist"
+    /usr/bin/plutil -insert ApplicationProperties -dictionary "$plist"
+    /usr/bin/plutil -insert ApplicationProperties.ApplicationPath -string "Applications/$name" "$plist"
+    /usr/bin/plutil -insert ApplicationProperties.CFBundleIdentifier -string "$bundle_id" "$plist"
+    /usr/bin/plutil -insert ApplicationProperties.CFBundleShortVersionString -string "$version" "$plist"
+    /usr/bin/plutil -insert ApplicationProperties.CFBundleVersion -string "$build" "$plist"
+    /usr/bin/plutil -insert ApplicationProperties.Architectures -array "$plist"
+    /usr/bin/plutil -insert ApplicationProperties.Architectures.0 -string arm64 "$plist"
+    /usr/bin/plutil -insert ArchiveVersion -integer 2 "$plist"
+    /usr/bin/plutil -insert CreationDate -date "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)" "$plist"
+    /usr/bin/plutil -insert Name -string "${name%.app}" "$plist"
+    /usr/bin/plutil -insert SchemeName -string "$scheme" "$plist"
+    run "Export-$scheme" /usr/bin/xcodebuild -exportArchive -archivePath "$archive" \
+        -exportPath "$work/export/$scheme" -exportOptionsPlist "$work/ExportOptions.plist" "${auth[@]}"
 }
 
-set_build_number() {   # set_build_number BUNDLE (apps: Contents/Info.plist; driver extensions are flat)
-    [[ -n "$BUILD_NUMBER" ]] || return 0
-    local plist="$1/Contents/Info.plist"
-    [[ -f "$plist" ]] || plist="$1/Info.plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$plist"
+notarize() {   # notarize PATH PROFILE LABEL
+    local path=$1 profile=$2 label=$3
+    local submission="$work/export/$label-notarization.zip" response="$work/logs/Notarize-$label.plist"
+    run "Zip-$label" /usr/bin/ditto -c -k --keepParent "$path" "$submission"
+    printf 'Notarize-%s\n' "$label"
+    if ! /usr/bin/xcrun notarytool submit "$submission" --keychain-profile "$profile" \
+        --wait --output-format plist > "$response" 2> "$work/logs/Notarize-$label.log"; then
+        fail "Notarization of $label failed. Set CETUS_STORE_KEEP_LOGS=1 to keep the diagnostic output locally."
+    fi
+    local status
+    status=$(/usr/bin/plutil -extract status raw "$response" 2>/dev/null) ||
+        fail "Could not read the notarization status of $label. Set CETUS_STORE_KEEP_LOGS=1 to keep the response locally."
+    [[ "$status" == Accepted ]] ||
+        fail "Apple did not accept $label for notarization ($status). Set CETUS_STORE_KEEP_LOGS=1 to keep the response locally."
 }
 
-package() {   # package APP_NAME PROFILE ENTITLEMENTS [DRIVER_PROFILE]
-    local name=$1 profile=$2 ent=$3 drvprofile=${4:-}
-    local src="$BUILD_DIR/unsigned/$name" app="$OUT/$name"
-    [[ -d "$src" ]] || die "$src is missing (build first, or drop --skip-build)"
-    say "Packaging $name"
-    rm -rf "$app"; mkdir -p "$OUT"
-    ditto --norsrc --noextattr --noqtn "$src" "$app"
-    rm -rf "$app/Contents/_CodeSignature"
-    set_build_number "$app"
-
-    if [[ "$name" == "$INITIATOR_APP" ]]; then
-        local drvsrc="$BUILD_DIR/unsigned/$DRIVER_BUNDLE"
-        [[ -d "$drvsrc" ]] || die "$drvsrc is missing"
-        local drv="$app/Contents/Library/SystemExtensions/$DRIVER_BUNDLE"
-        rm -rf "$drv"; mkdir -p "$(dirname "$drv")"
-        ditto --norsrc --noextattr --noqtn "$drvsrc" "$drv"
-        rm -rf "$drv/_CodeSignature"
-        set_build_number "$drv"
-        [[ -n "$drvprofile" && -f "$drvprofile" ]] && cp "$drvprofile" "$drv/embedded.provisionprofile"
-        codesign --force --sign "$APP_IDENTITY" --entitlements "$(entitlements_for "$DRIVER_ENT" "$drvprofile")" \
-            --timestamp=none "$drv"
-        say "  signed $DRIVER_BUNDLE"
-    fi
-
-    [[ -n "$profile" ]] && cp "$profile" "$app/Contents/embedded.provisionprofile"
-    xattr -cr "$app"                      # no extended attributes (or ._ files) in the package
-    codesign --force --sign "$APP_IDENTITY" --entitlements "$(entitlements_for "$ent" "$profile")" \
-        --timestamp=none "$app"
-    codesign --verify --deep --strict "$app" || die "signature check failed for $name"
-    say "  signed $name"
-
-    local version; version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
-    local build; build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Contents/Info.plist")
-    local pkg="$OUT/${name%.app}-$version-$build.pkg"
-    rm -f "$pkg"
-    if [[ -n "$INSTALLER_IDENTITY" ]]; then
-        productbuild --component "$app" /Applications --sign "$INSTALLER_IDENTITY" "$pkg" >/dev/null
-        pkgutil --check-signature "$pkg" | head -3 | sed 's/^/  /'
-    else
-        productbuild --component "$app" /Applications "$pkg" >/dev/null
-    fi
-    # Extended attributes the system will not let us remove (e.g.
-    # com.apple.provenance, added when the files were created by a tool
-    # macOS tracks) are archived as AppleDouble ._ entries.  Build from a
-    # plain Terminal session to avoid them.
-    local appledouble; appledouble=$(pkgutil --payload-files "$pkg" | grep -c '/\._' || true)
-    if (( appledouble > 0 )); then
-        warn "  $appledouble AppleDouble (._) entries in the package, from protected extended attributes:"
-        warn "    $(xattr "$app/Contents/Info.plist" | tr '\n' ' ')"
-        warn "  rebuild from Terminal (not from an app-hosted shell) before uploading"
-    fi
-    say "  $pkg"
+developer_id_signed() {   # developer_id_signed PATH
+    local signature
+    signature=$(/usr/bin/codesign --display --verbose=2 "$1" 2>&1) || return 1
+    [[ "$signature" == *'Authority=Developer ID Application:'* ]]
 }
 
-want initiator && package "$INITIATOR_APP" "$INITIATOR_PROFILE" "$INITIATOR_ENT" "$DRIVER_PROFILE"
-want target && package "$TARGET_APP" "$TARGET_PROFILE" "$TARGET_ENT"
+distribute_app() {   # distribute_app APP_NAME BUNDLE_ID ENTITLEMENTS SCHEME NOTARY_PROFILE SHORT_NAME
+    local name=$1 bundle_id=$2 ent=$3 scheme=$4 notary=$5 short=$6
+    stage_and_export "$name" "$bundle_id" "$ent" "$scheme"
+    local staged_info="$work/archives/$scheme.xcarchive/Products/Applications/$name/Contents/Info.plist"
+    local version build
+    version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$staged_info")
+    build=$(/usr/bin/plutil -extract CFBundleVersion raw "$staged_info")
+    if [[ "$method" == direct ]]; then
+        local exported="$work/export/$scheme/$name"
+        [[ -d "$exported" ]] || fail "Xcode did not export the Developer ID application $name."
+        run "Verify-$scheme" /usr/bin/codesign --verify --deep --strict "$exported"
+        developer_id_signed "$exported" || fail "$name does not have a Developer ID Application signature."
+        if [[ "$bundle_id" == com.cetuslab.cetusiscsi.initiator ]]; then
+            local driver="$exported/Contents/Library/SystemExtensions/$driver_bundle"
+            developer_id_signed "$driver" || fail "The driver in $name does not have a Developer ID Application signature."
+            notarize "$driver" "$notary_driver" VHBA-Driver
+        fi
+        notarize "$exported" "$notary" "$scheme"
+        run "Staple-$scheme" /usr/bin/xcrun stapler staple "$exported"
+        run "VerifyTicket-$scheme" /usr/bin/xcrun stapler validate "$exported"
+        local zip="Cetus-iSCSI-$short-$version-$build.zip"
+        run "Zip-$scheme" /usr/bin/ditto -c -k --keepParent "$exported" "$work/export/$zip"
+        local dist="$root/build/dist/direct"
+        mkdir -p "$dist"
+        mv -f -- "$work/export/$zip" "$dist/$zip"
+        printf 'Direct distribution archive: %s\n' "$dist/$zip"
+        return 0
+    fi
+    shopt -s nullglob
+    local packages=("$work/export/$scheme/"*.pkg)
+    shopt -u nullglob
+    [[ "${#packages[@]}" == 1 ]] || fail "Xcode did not export exactly one installer package for $name."
+    run "VerifyPackage-$scheme" /usr/sbin/pkgutil --check-signature "${packages[0]}"
+    local dist="$root/build/dist/app-connect"
+    mkdir -p "$dist"
+    local out="$dist/Cetus-iSCSI-$short-$version-$build.pkg"
+    mv -f -- "${packages[0]}" "$out"
+    printf 'Store package: %s\n' "$out"
+    if [[ "$mode" == auto && -n "$key" ]]; then
+        validate "$out"
+    fi
+}
 
-say "Done.  Upload the .pkg files in $OUT with Transporter, or:"
-say "  xcrun altool --upload-package FILE.pkg --type macos --apiKey KEY --apiIssuer ISSUER"
+status=0
+if want target; then
+    ( distribute_app "$target_app" com.cetuslab.cetusiscsi.target "$target_ent" CetusISCSI-Target "$notary_target" Target ) || status=1
+fi
+if want initiator; then
+    ( distribute_app "$initiator_app" com.cetuslab.cetusiscsi.initiator "$initiator_ent" CetusISCSI-Initiator "$notary_initiator" Initiator ) || status=1
+fi
+exit "$status"
