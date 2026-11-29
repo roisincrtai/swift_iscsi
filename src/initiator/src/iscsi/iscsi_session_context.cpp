@@ -1129,6 +1129,9 @@ void SessionContext::setDextBridge(DextBridge* bridge) {
     bridge->setTaskRequestedCallback([this](const DextTaskRequest& request) {
         onDextTaskRequested(request);
     });
+    bridge->setTaskMgmtRequestedCallback([this](const DextTaskMgmtRequest& request) {
+        onDextTaskMgmtRequested(request);
+    });
     bridge->setErrorCallback([this](const std::string& error) {
         ErrorCallback callback;
         {
@@ -1172,6 +1175,7 @@ void SessionContext::removeDextBridge() {
     }
 
     bridge->setTaskRequestedCallback({});
+    bridge->setTaskMgmtRequestedCallback({});
     bridge->setErrorCallback({});
 
     {
@@ -1708,6 +1712,51 @@ void SessionContext::ioLoop() {
 }
 
 #ifdef __APPLE__
+void SessionContext::onDextTaskMgmtRequested(const DextTaskMgmtRequest& request) {
+    DextBridge* bridgeAtDispatch = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        bridgeAtDispatch = m_dextBridge;
+    }
+    // On the command thread, after any command the driver submitted
+    // before this request.
+    postToCmd([this, request, bridgeAtDispatch]() {
+        auto reply = [this, bridgeAtDispatch, mgmtTag = request.mgmtTag](uint8_t response) {
+            DextBridge* bridge = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                bridge = m_dextBridge;
+            }
+            if (bridge && bridge == bridgeAtDispatch) {
+                bridge->completeTaskMgmt(mgmtTag, response);
+            }
+        };
+        {
+            char buf[160];
+            std::snprintf(buf, sizeof(buf),
+                "[DEXT] task management request %u: function=%u lun=%llu ref=%u",
+                request.mgmtTag, request.function,
+                static_cast<unsigned long long>(request.lun), request.refTaskTag);
+            IscsiLogger::instance()->info("DEXT", buf);
+        }
+        if (!m_session) {
+            reply(IscsiSession::kTaskMgmtNoResponse);
+            return;
+        }
+        uint32_t itt = 0;
+        if (request.function == kSwiftISCSIDextTaskMgmtAbortTask) {
+            std::lock_guard<std::mutex> lock(m_dextTaskMutex);
+            auto it = m_dextTagToItt.find(request.refTaskTag);
+            if (it == m_dextTagToItt.end()) {
+                reply(0x01);   // TASK DOES NOT EXIST: already completed
+                return;
+            }
+            itt = it->second;
+        }
+        m_session->requestTaskManagement(request.function, request.lun, itt, reply);
+    });
+}
+
 void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
     auto failTaskOnBridge = [this](DextBridge* bridge, uint32_t taskTag, const char* reason) {
         if (!bridge) {
@@ -2130,7 +2179,7 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
         }
 
         try {
-            m_session->executeScsiCommand(
+            const uint32_t itt = m_session->executeScsiCommand(
                 cdb,
                 writeSource,
                 writeSourceSize,
@@ -2139,6 +2188,10 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                 isWrite,
                 lun,
                 [this, bridgeAtDispatch, taskTag, isRead, dataOutSize = writeSourceSize, opcode, cdb, readTarget, readTargetSize](ScsiTaskResult result) {
+                {
+                    std::lock_guard<std::mutex> lock(m_dextTaskMutex);
+                    m_dextTagToItt.erase(taskTag);
+                }
                 auto releaseTask = [this]() {
                     {
                         std::lock_guard<std::mutex> lock(m_dextTaskMutex);
@@ -2347,6 +2400,10 @@ void SessionContext::onDextTaskRequested(const DextTaskRequest& request) {
                 readTargetSize,
                 commandTimeoutMs
             );
+            if (itt != 0) {
+                std::lock_guard<std::mutex> lock(m_dextTaskMutex);
+                m_dextTagToItt[taskTag] = itt;
+            }
         } catch (const std::exception& ex) {
             char buf[208];
             std::snprintf(buf, sizeof(buf),

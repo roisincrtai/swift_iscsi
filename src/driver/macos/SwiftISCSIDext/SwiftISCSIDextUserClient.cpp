@@ -190,6 +190,7 @@ postTask(SwiftISCSIDextUserClient *uc,
          uint32_t transferLength,
          uint32_t timeoutMs,
          uint64_t lun,
+         uint64_t taggedTaskID,
          OSAction *completionAction,
          IOBufferMemoryDescriptor *dataBufDesc)
 {
@@ -235,6 +236,8 @@ postTask(SwiftISCSIDextUserClient *uc,
                             || dataDirection == kSwiftISCSIDextDataWrite);
 
     cmd->controllerTaskID = controllerTaskID;
+    cmd->taggedTaskID     = taggedTaskID;
+    cmd->lun              = lun;
     cmd->targetID         = static_cast<uint32_t>(targetID);
     cmd->transferLength   = transferLength;
     cmd->dataDirection    = dataDirection;
@@ -723,6 +726,50 @@ SwiftISCSIDextUserClient::ExternalMethod(
                "selector=%llu(%s)", selector, selectorName(selector));
         return kIOReturnNotReady;
     }
+    /*
+     * Calls that must not wait for workQueue.  A task management request
+     * from the kernel holds workQueue until the app answers it (see
+     * forwardTaskMgmt in SwiftISCSIDextVHBA.cpp), so:
+     *   - CompleteTaskMgmt delivers that answer directly; the pending-map
+     *     bookkeeping follows on workQueue;
+     *   - the two doorbells only schedule their work, so an app thread
+     *     ringing one (e.g. while completing the very commands the reset
+     *     terminated) is never blocked behind the request.
+     */
+    if (selector == kSwiftISCSIDextCompleteTaskMgmt) {
+        if (ivars->ucState.load(std::memory_order_acquire) == SwiftISCSIDextUCState_Stopped) {
+            return kIOReturnNotOpen;
+        }
+        if (!arguments || !arguments->structureInput
+            || arguments->structureInput->getLength() < sizeof(SwiftISCSIDextTaskMgmtCompletion)
+            || !arguments->structureInput->getBytesNoCopy()) {
+            return kIOReturnBadArgument;
+        }
+        SwiftISCSIDextTaskMgmtCompletion comp;
+        memcpy(&comp, arguments->structureInput->getBytesNoCopy(), sizeof(comp));
+        ivars->hba->noteTaskMgmtResponse(comp.mgmtTag, comp.response);
+        retain();
+        wq->DispatchAsync(^{
+            completeTaskMgmtFromApp(&comp, sizeof(comp));
+            release();
+        });
+        return kIOReturnSuccess;
+    }
+    if (selector == kSwiftISCSIDextWakeCompletionDrainer
+        || selector == kSwiftISCSIDextWakeSubmissionProducers) {
+        SwiftISCSIDextVHBA *hba = ivars->hba;
+        hba->retain();
+        wq->DispatchAsync(^{
+            if (selector == kSwiftISCSIDextWakeCompletionDrainer) {
+                hba->drainCompletionRingFromMIG();
+            } else {
+                hba->wakeSubmissionProducers();
+            }
+            hba->release();
+        });
+        return kIOReturnSuccess;
+    }
+
     __block kern_return_t externalRet = kIOReturnSuccess;
     wq->DispatchSync(^{
         externalRet = externalMethodOnWorkQueue(selector, arguments, dispatch,
@@ -832,12 +879,11 @@ SwiftISCSIDextUserClient::externalMethodOnWorkQueue(
         if (inSize < sizeof(SwiftISCSIDextTaskMgmtCompletion)) {
             return kIOReturnBadArgument;
         }
-        if (ivars->auxQueue) {
+        /* Normally handled before the workQueue hop in ExternalMethod. */
+        {
             SwiftISCSIDextTaskMgmtCompletion comp;
             memcpy(&comp, inData, sizeof(comp));
-            ivars->auxQueue->DispatchAsync(
-                ^{ completeTaskMgmtFromApp(&comp, sizeof(comp)); });
-            return kIOReturnSuccess;
+            ivars->hba->noteTaskMgmtResponse(comp.mgmtTag, comp.response);
         }
         return completeTaskMgmtFromApp(inData, inSize);
     }
@@ -985,6 +1031,7 @@ SwiftISCSIDextUserClient::enqueueTask(
     uint32_t transferLength,
     uint32_t timeoutMs,
     uint64_t lun,
+    uint64_t taggedTaskID,
     OSAction *completionAction,
     IOBufferMemoryDescriptor *dataBufDesc)
 {
@@ -993,7 +1040,7 @@ SwiftISCSIDextUserClient::enqueueTask(
     kern_return_t ret = postTask(this, ivars,
                                  targetID, controllerTaskID,
                                  cdb, cdbLength, dataDirection,
-                                 transferLength, timeoutMs, lun,
+                                 transferLength, timeoutMs, lun, taggedTaskID,
                                  completionAction, dataBufDesc);
     if (ret != kIOReturnSuccess) {
         os_log(OS_LOG_DEFAULT, LOG_PREFIX "enqueueTask — postTask FAILED ret=0x%x "

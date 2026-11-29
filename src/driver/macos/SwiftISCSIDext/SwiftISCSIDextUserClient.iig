@@ -125,6 +125,7 @@ public:
         uint32_t                    transferLength,
         uint32_t                    timeoutMs,
         uint64_t                    lun,
+        uint64_t                    taggedTaskID,
         OSAction *                  completionAction,
         IOBufferMemoryDescriptor *  dataBufDesc) LOCALONLY;
 

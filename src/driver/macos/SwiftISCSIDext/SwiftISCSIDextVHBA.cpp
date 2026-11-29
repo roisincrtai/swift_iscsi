@@ -357,6 +357,19 @@ struct SwiftISCSIDextVHBA_IVars {
     uint64_t                    bundledCmdLen = 0;
     uint64_t                    bundledRspLen = 0;
 
+    /*
+     * Task management requests from the kernel waiting for the app's
+     * answer (see forwardTaskMgmt).  The waiter runs on workQueue; the
+     * answer is posted by noteTaskMgmtResponse from the user client's
+     * own thread, without going through workQueue.
+     */
+    struct TaskMgmtWait {
+        std::atomic<uint32_t> mgmtTag{0};       /* 0 = slot free */
+        std::atomic<int32_t>  response{-1};     /* -1 = no answer yet */
+    };
+    TaskMgmtWait                taskMgmtWaits[8];
+    std::atomic<uint32_t>       nextMgmtTag{1};
+
     /* ------------------------------------------------------------------ */
     /*  Split segment-count contract                                       */
     /* ------------------------------------------------------------------ */
@@ -2494,6 +2507,7 @@ SwiftISCSIDextVHBA::UserProcessParallelTask_Impl(
         transferLength,
         parallelRequest.fTimeoutInMilliSec,
         lun,
+        parallelRequest.fTaskTagIdentifier,
         completion,
         dataBufDescForTask);
 
@@ -2531,32 +2545,123 @@ retainTargetForMgmt(SwiftISCSIDextVHBA_IVars *ivars, uint32_t targetId)
     return targetTryRetain(ivars->targets[targetId]);
 }
 
+/*
+ * Forward one SCSI task management function to the app, which sends it
+ * to the target over iSCSI (RFC 7143 §11.5), and wait for the target's
+ * answer.
+ *
+ * The framework calls the User*Request methods on the default queue
+ * (workQueue) and expects the service response on return, so this waits
+ * there, polling a slot that noteTaskMgmtResponse fills.  Everything the
+ * app does while we wait avoids workQueue: the request leaves through
+ * the submission ring (its doorbell is fired inline), the answer comes
+ * back through the CompleteTaskMgmt selector's direct path, and SCSI
+ * completions only queue up behind us.  The app gives the target 10 s;
+ * we give up after 15 s.
+ *
+ * Mapping (iSCSI TMF response → SAM service response):
+ *   0 FUNCTION COMPLETE, 1 TASK DOES NOT EXIST   → FUNCTION COMPLETE
+ *   2 LUN DOES NOT EXIST, 5 NOT SUPPORTED,
+ *   6 AUTHORIZATION FAILED, 255 REJECTED          → FUNCTION REJECTED
+ *   no answer (session lost, timeout)             → SERVICE DELIVERY OR TARGET FAILURE
+ */
+static uint32_t
+forwardTaskMgmt(SwiftISCSIDextVHBA_IVars *ivars, uint32_t targetId, uint64_t lun,
+                uint8_t function, uint64_t kernelTaskTag)
+{
+    if (!ivars) return kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
+    ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
+
+    SwiftISCSIDextTarget *t = retainTargetForMgmt(ivars, targetId);
+    if (!t || !t->uc) {
+        if (t) targetRelease(t);
+        os_log(OS_LOG_DEFAULT, LOG_PREFIX "task management fn=%u target=%u lun=%llu — no target",
+               function, targetId, lun);
+        ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+        return kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
+    }
+
+    /* ABORT TASK names the kernel's tag; the app knows our task tag. */
+    uint32_t refTaskTag = 0;
+    if (function == kSwiftISCSIDextTaskMgmtAbortTask) {
+        for (const auto &kv : t->pendingScsiCmds) {
+            if (kv.second && kv.second->taggedTaskID == kernelTaskTag && kv.second->lun == lun) {
+                refTaskTag = kv.first;
+                break;
+            }
+        }
+        if (refTaskTag == 0) {
+            /* Not outstanding here: already completed — nothing to abort. */
+            targetRelease(t);
+            ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+            return kSCSIServiceResponse_FUNCTION_COMPLETE;
+        }
+    }
+
+    uint32_t mgmtTag = ivars->nextMgmtTag.fetch_add(1, std::memory_order_relaxed);
+    if (mgmtTag == 0) mgmtTag = ivars->nextMgmtTag.fetch_add(1, std::memory_order_relaxed);
+    SwiftISCSIDextVHBA_IVars::TaskMgmtWait *wait = nullptr;
+    for (auto &w : ivars->taskMgmtWaits) {
+        uint32_t expected = 0;
+        if (w.mgmtTag.compare_exchange_strong(expected, mgmtTag, std::memory_order_acq_rel)) {
+            w.response.store(-1, std::memory_order_release);
+            wait = &w;
+            break;
+        }
+    }
+    if (!wait) {
+        targetRelease(t);
+        ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+        return kSCSIServiceResponse_FUNCTION_REJECTED;
+    }
+
+    kern_return_t kr = t->uc->enqueueTaskMgmt(mgmtTag, targetId, lun, function, refTaskTag);
+    targetRelease(t);
+
+    int32_t answer = -1;
+    if (kr == kIOReturnSuccess) {
+        for (uint32_t waited = 0; waited < 15000; waited++) {
+            answer = wait->response.load(std::memory_order_acquire);
+            if (answer >= 0) break;
+            IOSleep(1);
+        }
+    }
+    wait->mgmtTag.store(0, std::memory_order_release);
+
+    uint32_t service;
+    if (answer == 0x00 || answer == 0x01) {
+        service = kSCSIServiceResponse_FUNCTION_COMPLETE;
+    } else if (answer == 0x02 || answer == 0x05 || answer == 0x06 || answer == 0xFF) {
+        service = kSCSIServiceResponse_FUNCTION_REJECTED;
+    } else {
+        service = kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
+    }
+    os_log(OS_LOG_DEFAULT, LOG_PREFIX "task management fn=%u target=%u lun=%llu ref=%u mgmtTag=%u "
+           "enqueue=0x%x answer=%d → service response %u",
+           function, targetId, lun, refTaskTag, mgmtTag, kr, answer, service);
+    ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    return service;
+}
+
+void
+SwiftISCSIDextVHBA::noteTaskMgmtResponse(uint32_t mgmtTag, uint8_t response)
+{
+    if (!ivars || mgmtTag == 0) return;
+    for (auto &w : ivars->taskMgmtWaits) {
+        if (w.mgmtTag.load(std::memory_order_acquire) == mgmtTag) {
+            w.response.store(response, std::memory_order_release);
+            return;
+        }
+    }
+}
+
 kern_return_t
 SwiftISCSIDextVHBA::UserAbortTaskRequest_Impl(
     uint64_t theT, uint64_t theL, uint64_t theQ, uint32_t *response)
 {
-    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
-    const uint32_t targetId = static_cast<uint32_t>(theT);
-    SwiftISCSIDextTarget *t = retainTargetForMgmt(ivars, targetId);
-
-    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserAbortTaskRequest — target=%u lun=%llu tag=%llu target=%p",
-           targetId, theL, theQ, t);
-
-    if (t) {
-        /*
-         * Do not call drainPendingTasks() here.  Task-management callbacks
-         * are recovery requests, not target teardown.  The old path put the
-         * target into Draining forever and rejected all later filesystem
-         * probes before they reached the bridge.
-         *
-         * We do not yet deliver SAM task management to the iSCSI session, so
-         * report FUNCTION_REJECTED just like the OSS base implementation.
-         */
-        targetRelease(t);
-    }
-
-    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
-    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    uint32_t r = forwardTaskMgmt(ivars, static_cast<uint32_t>(theT), theL,
+                                 kSwiftISCSIDextTaskMgmtAbortTask, theQ);
+    if (response) *response = r;
     return kIOReturnSuccess;
 }
 
@@ -2564,20 +2669,9 @@ kern_return_t
 SwiftISCSIDextVHBA::UserAbortTaskSetRequest_Impl(
     uint64_t theT, uint64_t theL, uint32_t *response)
 {
-    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
-    const uint32_t targetId = static_cast<uint32_t>(theT);
-    SwiftISCSIDextTarget *t = retainTargetForMgmt(ivars, targetId);
-
-    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserAbortTaskSetRequest — target=%u lun=%llu target=%p",
-           targetId, theL, t);
-
-    if (t) {
-        /* Recovery request; keep target Started and report unsupported. */
-        targetRelease(t);
-    }
-
-    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
-    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    uint32_t r = forwardTaskMgmt(ivars, static_cast<uint32_t>(theT), theL,
+                                 kSwiftISCSIDextTaskMgmtAbortTaskSet, 0);
+    if (response) *response = r;
     return kIOReturnSuccess;
 }
 
@@ -2585,10 +2679,9 @@ kern_return_t
 SwiftISCSIDextVHBA::UserClearACARequest_Impl(
     uint64_t theT, uint64_t theL, uint32_t *response)
 {
-    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
-    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserClearACARequest — target=%llu lun=%llu", theT, theL);
-    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
-    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    uint32_t r = forwardTaskMgmt(ivars, static_cast<uint32_t>(theT), theL,
+                                 kSwiftISCSIDextTaskMgmtClearACA, 0);
+    if (response) *response = r;
     return kIOReturnSuccess;
 }
 
@@ -2596,20 +2689,9 @@ kern_return_t
 SwiftISCSIDextVHBA::UserClearTaskSetRequest_Impl(
     uint64_t theT, uint64_t theL, uint32_t *response)
 {
-    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
-    const uint32_t targetId = static_cast<uint32_t>(theT);
-    SwiftISCSIDextTarget *t = retainTargetForMgmt(ivars, targetId);
-
-    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserClearTaskSetRequest — target=%u lun=%llu target=%p",
-           targetId, theL, t);
-
-    if (t) {
-        /* Recovery request; keep target Started and report unsupported. */
-        targetRelease(t);
-    }
-
-    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
-    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    uint32_t r = forwardTaskMgmt(ivars, static_cast<uint32_t>(theT), theL,
+                                 kSwiftISCSIDextTaskMgmtClearTaskSet, 0);
+    if (response) *response = r;
     return kIOReturnSuccess;
 }
 
@@ -2617,39 +2699,18 @@ kern_return_t
 SwiftISCSIDextVHBA::UserLogicalUnitResetRequest_Impl(
     uint64_t theT, uint64_t theL, uint32_t *response)
 {
-    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
-    const uint32_t targetId = static_cast<uint32_t>(theT);
-    SwiftISCSIDextTarget *t = retainTargetForMgmt(ivars, targetId);
-
-    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserLogicalUnitResetRequest — target=%u lun=%llu target=%p",
-           targetId, theL, t);
-
-    if (t) {
-        /* Recovery request; keep target Started and report unsupported. */
-        targetRelease(t);
-    }
-
-    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
-    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    uint32_t r = forwardTaskMgmt(ivars, static_cast<uint32_t>(theT), theL,
+                                 kSwiftISCSIDextTaskMgmtLUNReset, 0);
+    if (response) *response = r;
     return kIOReturnSuccess;
 }
 
 kern_return_t
 SwiftISCSIDextVHBA::UserTargetResetRequest_Impl(uint64_t theT, uint32_t *response)
 {
-    if (ivars) ivars->stats.mgmtFromFramework.fetch_add(1, std::memory_order_relaxed);
-    const uint32_t targetId = static_cast<uint32_t>(theT);
-    SwiftISCSIDextTarget *t = retainTargetForMgmt(ivars, targetId);
-
-    os_log(OS_LOG_DEFAULT, LOG_PREFIX "UserTargetResetRequest — target=%u target=%p", targetId, t);
-
-    if (t) {
-        /* Recovery request; keep target Started and report unsupported. */
-        targetRelease(t);
-    }
-
-    if (response) *response = kSCSIServiceResponse_FUNCTION_REJECTED;
-    if (ivars) ivars->stats.mgmtCompleted.fetch_add(1, std::memory_order_relaxed);
+    uint32_t r = forwardTaskMgmt(ivars, static_cast<uint32_t>(theT), 0,
+                                 kSwiftISCSIDextTaskMgmtTargetReset, 0);
+    if (response) *response = r;
     return kIOReturnSuccess;
 }
 

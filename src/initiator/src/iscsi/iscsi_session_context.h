@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <thread>
 
 class SessionContext {
@@ -83,10 +84,15 @@ private:
 
 #ifdef __APPLE__
     void onDextTaskRequested(const struct DextTaskRequest& request);
+    void onDextTaskMgmtRequested(const struct DextTaskMgmtRequest& request);
     class DextBridge* m_dextBridge = nullptr;
     std::mutex m_dextTaskMutex;
     std::condition_variable m_dextTaskCv;
     size_t m_inflightDextTasks = 0;
+    // Driver task tag -> iSCSI initiator task tag of the command issued for
+    // it, so a task management request from the driver (ABORT TASK) can
+    // name the iSCSI task.  Guarded by m_dextTaskMutex.
+    std::unordered_map<uint32_t, uint32_t> m_dextTagToItt;
     std::atomic<bool> m_dextRemoving{false};
 #endif
 };

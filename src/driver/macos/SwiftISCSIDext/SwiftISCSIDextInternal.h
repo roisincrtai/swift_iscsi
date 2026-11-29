@@ -252,6 +252,8 @@ struct SwiftISCSIDEXTVHBAPendingSCSICmd {
     uint32_t                    taskTag          = 0;        /* encoded (targetId<<24)|counter */
     uint32_t                    targetID         = 0;        /* decoded for fast access */
     uint64_t                    controllerTaskID = 0;
+    uint64_t                    taggedTaskID     = 0;        /* kernel's task tag (ABORT TASK reference) */
+    uint64_t                    lun              = 0;
     uint32_t                    transferLength   = 0;
     uint8_t                     dataDirection    = kSwiftISCSIDextDataNone;
     OSAction                   *completionAction = nullptr;  /* retained */

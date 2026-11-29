@@ -413,6 +413,14 @@ public:
     noteMgmtPendingDelta(int32_t delta) LOCALONLY;
 
     /*!
+     * @brief The app's answer to a forwarded task management request.
+     * Called from the user client's thread; must not touch workQueue
+     * (the requester is waiting on it).
+     */
+    void
+    noteTaskMgmtResponse(uint32_t mgmtTag, uint8_t response) LOCALONLY;
+
+    /*!
      * @brief Atomic ++ on scsiRejected — called from failParallelTask
      * (free function) which can't access private ivars directly.
      */
