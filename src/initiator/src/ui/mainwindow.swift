@@ -981,12 +981,26 @@ final class MainWindowController: ObservableObject {
                     self.appendLog(level: "INFO", message: self.statusText)
                 } else {
                     let msg = errorText.isEmpty ? "Connect failed" : errorText
-                    self.statusText = "Connect failed"
+                    // Say why in the status bar too: the protocol log can be
+                    // hidden, and "Connect failed" alone does not help.
+                    self.statusText = errorText.isEmpty ? "Connect failed" : "Connect failed — \(Self.reason(errorText))"
                     self.lastErrorText = msg
                     self.appendLog(level: "ERROR", message: "\(target.targetName): \(msg)")
+                    // Also on stderr, for whoever runs the app from a terminal or a script.
+                    FileHandle.standardError.write("[ERROR] Connect to \(target.targetName) failed: \(msg)\n".data(using: .utf8)!)
                 }
             }
         }
+    }
+
+    /// The part of an engine error that tells the user what went wrong:
+    /// "Login failed: status 2.1 (authentication failed: check the CHAP
+    /// credentials)" → "authentication failed: check the CHAP credentials".
+    static func reason(_ error: String) -> String {
+        if let open = error.lastIndex(of: "("), let close = error.lastIndex(of: ")"), open < close {
+            return String(error[error.index(after: open)..<close])
+        }
+        return error
     }
 
     func disconnectTarget(named targetName: String) {
