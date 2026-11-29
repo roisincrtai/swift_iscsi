@@ -338,6 +338,7 @@ void IscsiSession::login() {
     // ask to join the old session, and a stale ExpStatSN would make
     // updateWindowFromPduLocked() treat the new session's StatSNs as old.
     m_tsih = 0;
+    m_mutualChapChallenge.clear();
     {
         std::lock_guard<std::mutex> lock(m_taskMutex);
         m_expStatSN = 0;
@@ -1959,6 +1960,28 @@ void IscsiSession::processLoginResponse(const IscsiPdu& pdu) {
         const auto authMethodIt = params.find("AuthMethod");
         const bool authNone = (authMethodIt != params.end() && iequals(authMethodIt->second, "None"));
 
+        // Mutual CHAP: the target must answer our challenge before we go on.
+        if (m_authCreds.chapEnabled && m_authCreds.mutualChapEnabled
+            && (authNone || pdu.transitBit())) {
+            auto nameIt = params.find("CHAP_N");
+            auto respIt = params.find("CHAP_R");
+            bool targetOk = false;
+            if (nameIt != params.end() && respIt != params.end() && !m_mutualChapChallenge.empty()) {
+                const ByteArray answer = IscsiChapAuth::hexStringToBytes(respIt->second);
+                const ByteArray expected = IscsiChapAuth::md5Hash(
+                    m_mutualChapIdentifier, m_authCreds.mutualChapSecret, m_mutualChapChallenge);
+                const bool nameOk = m_authCreds.mutualChapUsername.empty()
+                    || nameIt->second == m_authCreds.mutualChapUsername;
+                targetOk = nameOk && !answer.empty() && answer == expected;
+            }
+            if (!targetOk) {
+                IscsiLogger::instance()->error("Login", "Target failed mutual CHAP authentication");
+                failLogin("Target failed mutual CHAP authentication");
+                return;
+            }
+            IscsiLogger::instance()->info("Login", "Mutual CHAP: target authenticated");
+        }
+
         if (authNone || (params.find("CHAP_I") == params.end() && pdu.transitBit())) {
             m_currentLoginStage = LoginStage::OperationalNegotiation;
             sendOperationalNegotiation();
@@ -1989,9 +2012,19 @@ void IscsiSession::processLoginResponse(const IscsiPdu& pdu) {
         return;
     }
 
+    failLogin("Unexpected login stage transition");
+}
+
+// A login the initiator itself gives up on (bad authentication data from
+// the target, protocol violation): report it and close the connection, as
+// for a login the target rejects.
+void IscsiSession::failLogin(const std::string& reason) {
     m_loginInProgress = false;
     if (m_loginFailedCallback) {
-        m_loginFailedCallback("Unexpected login stage transition");
+        m_loginFailedCallback(reason);
+    }
+    if (m_disconnectRequestedCallback) {
+        m_disconnectRequestedCallback();
     }
 }
 
@@ -2000,19 +2033,22 @@ void IscsiSession::processChapChallenge(const std::map<std::string, std::string>
     auto chapIIt = params.find("CHAP_I");
     auto chapCIt = params.find("CHAP_C");
     if (chapIIt == params.end() || chapCIt == params.end()) {
-        m_loginInProgress = false;
-        if (m_loginFailedCallback) {
-            m_loginFailedCallback("Invalid CHAP challenge");
-        }
+        failLogin("Invalid CHAP challenge");
         return;
     }
 
-    int identifier = 0;
-    if (!parseInt(chapIIt->second, identifier)) {
-        identifier = 0;
+    int identifier = -1;
+    try {
+        identifier = std::stoi(chapIIt->second, nullptr, 0);   // decimal or 0x hex
+    } catch (...) {
+        identifier = -1;
     }
-
     ByteArray challenge = IscsiChapAuth::hexStringToBytes(chapCIt->second);
+    if (identifier < 0 || identifier > 255 || challenge.empty()) {
+        IscsiLogger::instance()->error("Login", "Malformed CHAP challenge from target");
+        failLogin("Malformed CHAP challenge");
+        return;
+    }
     m_chapAuth.setTargetChallenge(static_cast<uint8_t>(identifier & 0xFF), challenge);
     const ByteArray response = m_chapAuth.computeResponse(m_authCreds.chapSecret);
 
@@ -2036,10 +2072,10 @@ void IscsiSession::processChapChallenge(const std::map<std::string, std::string>
     responseParams["CHAP_R"] = IscsiChapAuth::bytesToHexString(response);
 
     if (m_authCreds.mutualChapEnabled) {
-        const ByteArray mutualChallenge = m_chapAuth.generateChallenge();
-        const uint8_t mutualIdentifier = m_chapAuth.generateIdentifier();
-        responseParams["CHAP_I"] = std::to_string(mutualIdentifier);
-        responseParams["CHAP_C"] = IscsiChapAuth::bytesToHexString(mutualChallenge);
+        m_mutualChapChallenge = m_chapAuth.generateChallenge();
+        m_mutualChapIdentifier = m_chapAuth.generateIdentifier();
+        responseParams["CHAP_I"] = std::to_string(m_mutualChapIdentifier);
+        responseParams["CHAP_C"] = IscsiChapAuth::bytesToHexString(m_mutualChapChallenge);
     }
 
     loginPdu.setTextParameters(responseParams);

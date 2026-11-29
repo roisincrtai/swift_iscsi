@@ -311,6 +311,9 @@ private:
     std::atomic<int> m_state;
     AuthCredentials m_authCreds;
     IscsiChapAuth m_chapAuth;
+    // Mutual CHAP: our challenge to the target, kept to verify its answer.
+    uint8_t m_mutualChapIdentifier = 0;
+    ByteArray m_mutualChapChallenge;
 
     ByteArray m_isid;
     uint16_t m_tsih;
@@ -420,6 +423,7 @@ private:
     void sendLoginRequest();
     void sendSecurityNegotiation();
     void sendOperationalNegotiation();
+    void failLogin(const std::string& reason);
     void processChapChallenge(const std::map<std::string, std::string>& params);
 
     std::map<std::string, std::string> buildOperationalParams() const;

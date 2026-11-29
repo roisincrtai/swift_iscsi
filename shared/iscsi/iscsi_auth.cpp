@@ -91,32 +91,54 @@ ByteArray IscsiChapAuth::md5Hash(uint8_t identifier, const std::string& secret, 
 #endif
 }
 
-ByteArray IscsiChapAuth::hexStringToBytes(const std::string& hex) {
-    std::string cleanHex = hex;
-
-    // Remove "0x" prefix if present
-    if (cleanHex.size() >= 2 &&
-        (cleanHex.substr(0, 2) == "0x" || cleanHex.substr(0, 2) == "0X")) {
-        cleanHex = cleanHex.substr(2);
-    }
-
-    // Reject odd-length hex strings
-    if (cleanHex.length() % 2 != 0) {
-        cleanHex.pop_back();
-    }
-
+// Binary values in iSCSI text keys (RFC 7143 §6.1): "0x" + base16 or
+// "0b" + base64.  An odd number of hex digits implies a leading zero.
+// Returns an empty array for malformed input.
+ByteArray IscsiChapAuth::hexStringToBytes(const std::string& value) {
     ByteArray bytes;
-    for (size_t i = 0; i + 1 < cleanHex.length(); i += 2) {
-        unsigned int byte;
-        if (sscanf(cleanHex.c_str() + i, "%2x", &byte) == 1) {
-            bytes.push_back(static_cast<uint8_t>(byte));
+    if (value.size() >= 2 && value[0] == '0' && (value[1] == 'b' || value[1] == 'B')) {
+        static const std::string alphabet =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        uint32_t acc = 0;
+        int bits = 0;
+        for (size_t i = 2; i < value.size(); ++i) {
+            const char c = value[i];
+            if (c == '=') break;
+            const size_t v = alphabet.find(c);
+            if (v == std::string::npos) return ByteArray();
+            acc = (acc << 6) | static_cast<uint32_t>(v);
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                bytes.push_back(static_cast<uint8_t>((acc >> bits) & 0xFF));
+            }
         }
+        return bytes;
+    }
+    std::string hex = value;
+    if (hex.size() >= 2 && hex[0] == '0' && (hex[1] == 'x' || hex[1] == 'X')) {
+        hex = hex.substr(2);
+    }
+    if (hex.size() % 2 != 0) {
+        hex.insert(hex.begin(), '0');
+    }
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+        const int hi = nibble(hex[i]), lo = nibble(hex[i + 1]);
+        if (hi < 0 || lo < 0) return ByteArray();
+        bytes.push_back(static_cast<uint8_t>((hi << 4) | lo));
     }
     return bytes;
 }
 
+// Encodes a binary value for an iSCSI text key: "0x" followed by base16.
 std::string IscsiChapAuth::bytesToHexString(const ByteArray& bytes) {
-    std::string hex;
+    std::string hex = "0x";
     char buf[3];
     for (uint8_t byte : bytes) {
         snprintf(buf, sizeof(buf), "%02x", byte);

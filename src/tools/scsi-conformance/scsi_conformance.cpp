@@ -50,6 +50,8 @@ struct Options {
     // Login proposals; 0 / -1 = the session's default.
     uint32_t mrdsl = 0, firstBurst = 0, maxBurst = 0;
     int initialR2T = -1, immediateData = -1, digest = -1;
+    // CHAP: target authenticates us; mutual: we authenticate the target too.
+    std::string chapUser, chapSecret, mutualUser, mutualSecret;
 };
 
 void usage() {
@@ -65,6 +67,8 @@ void usage() {
         "  --initial-r2t yes|no    InitialR2T to propose\n"
         "  --immediate-data yes|no ImmediateData to propose\n"
         "  --digest none|crc32c    header and data digests to propose\n"
+        "  --chap USER:SECRET      authenticate to the target with CHAP\n"
+        "  --mutual USER:SECRET    also require the target to authenticate (mutual CHAP)\n"
         "  -v                      print every command's result\n");
 }
 
@@ -92,6 +96,13 @@ bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--initial-r2t") o.initialR2T = yesno(next());
         else if (a == "--immediate-data") o.immediateData = yesno(next());
         else if (a == "--digest") o.digest = std::strcmp(next(), "crc32c") == 0 ? 1 : 0;
+        else if (a == "--chap" || a == "--mutual") {
+            std::string v = next();
+            auto colon = v.find(':');
+            if (colon == std::string::npos) { std::fprintf(stderr, "%s needs USER:SECRET\n", a.c_str()); std::exit(2); }
+            (a == "--chap" ? o.chapUser : o.mutualUser) = v.substr(0, colon);
+            (a == "--chap" ? o.chapSecret : o.mutualSecret) = v.substr(colon + 1);
+        }
         else if (a == "-v") o.verbose++;
         else if (a == "-h" || a == "--help") { usage(); std::exit(0); }
         else { usage(); return false; }
@@ -1033,7 +1044,18 @@ int main(int argc, char** argv) {
     info.targetName = opt.target;
     info.portalAddress = opt.host;
     info.portalPort = opt.port;
-    IscsiSession* session = initiator.createSession(info, AuthCredentials{});
+    AuthCredentials creds;
+    if (!opt.chapUser.empty()) {
+        creds.chapEnabled = true;
+        creds.chapUsername = opt.chapUser;
+        creds.chapSecret = opt.chapSecret;
+        if (!opt.mutualUser.empty()) {
+            creds.mutualChapEnabled = true;
+            creds.mutualChapUsername = opt.mutualUser;
+            creds.mutualChapSecret = opt.mutualSecret;
+        }
+    }
+    IscsiSession* session = initiator.createSession(info, creds);
     if (!session) { std::fprintf(stderr, "could not create a session\n"); return 2; }
     if (opt.mrdsl) session->setMaxRecvDataSegmentLength(opt.mrdsl);
     if (opt.firstBurst) session->setFirstBurstLength(opt.firstBurst);
@@ -1052,7 +1074,8 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    std::printf("logged in to %s at %s:%u, LUN %llu\n", opt.target.c_str(), opt.host.c_str(), opt.port, (unsigned long long)opt.lun);
+    std::printf("logged in to %s at %s:%u, LUN %llu%s\n", opt.target.c_str(), opt.host.c_str(), opt.port,
+                (unsigned long long)opt.lun, opt.chapUser.empty() ? "" : opt.mutualUser.empty() ? " (CHAP)" : " (mutual CHAP)");
 
     Lun lun(session, opt.lun, opt.verbose);
     Ctx ctx;
