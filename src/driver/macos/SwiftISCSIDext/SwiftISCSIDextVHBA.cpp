@@ -1706,6 +1706,8 @@ segmentContractNowNs()
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
 
+static constexpr uint64_t kSegmentAlignBytes = 4096ULL;
+
 static void
 publishSegmentCount(SwiftISCSIDextVHBA *self, SwiftISCSIDextVHBA_IVars *iv,
                     uint64_t count, const char *why, uint32_t targetId, uint64_t lun)
@@ -1718,13 +1720,21 @@ publishSegmentCount(SwiftISCSIDextVHBA *self, SwiftISCSIDextVHBA_IVars *iv,
      * its defaults (32 addressable bits, 4-byte alignment; seen in the
      * registry after start).  With 32 bits IOBlockStorageDriver cuts
      * every run that lies above 4 GiB — all memory on Apple silicon —
-     * down to one page, i.e. one 16 KiB command per page.  We do no
-     * DMA, so any address and any alignment is fine.
+     * down to one page, i.e. one 16 KiB command per page.
+     *
+     * Segment alignment is kSegmentAlignBytes (4 KiB), not 1: raw-device
+     * clients (storagekitd, the user-space FAT/ExFAT drivers, ...) read
+     * it through DKIOCGETMINSEGMENTALIGNMENTBYTECOUNT and align their
+     * buffers to it.  Every task must be one physically contiguous run,
+     * and without an IOMMU a block that straddles two pages is two runs;
+     * IOBlockStorageDriver then cannot split the request and fails it
+     * (kIOReturnDMAError, EIO) before it reaches us.  A buffer aligned
+     * to 4 KiB never splits a 512-byte or 4 KiB block across pages.
      */
     OSDictionary *props = OSDictionary::withCapacity(4);
     OSNumber     *num   = OSNumber::withNumber(count, 64);
     OSNumber     *bits  = OSNumber::withNumber(64ULL, 64);
-    OSNumber     *align = OSNumber::withNumber(1ULL, 64);
+    OSNumber     *align = OSNumber::withNumber(kSegmentAlignBytes, 64);
     kern_return_t ret   = kIOReturnNoMemory;
     if (props && num && bits && align) {
         props->setObject(kIOMaximumSegmentCountReadKey,  num);
@@ -1866,10 +1876,7 @@ SwiftISCSIDextVHBA::UserReportHBAConstraints_Impl(OSDictionary *constraints)
      */
     const uint64_t kPerSegmentByteLimit = 1ULL * 1024ULL * 1024ULL;
     const uint64_t kMaxSegmentCount     = kSegCountBlockLayer;
-    const uint64_t kSegAlignBytes       = 1ULL;                     /* 1-byte per-IOVA-segment alignment;
-                                                                       virtual HBA over network does no
-                                                                       hardware DMA, so any byte alignment
-                                                                       is acceptable. */
+    const uint64_t kSegAlignBytes       = kSegmentAlignBytes;     /* see publishSegmentCount */
     /*
      * kIOMinimumHBADataAlignmentMaskKey encoding (per
      * IOSCSIParallelControllerCharacteristics.h:91-95): "the alignment
