@@ -90,6 +90,8 @@ public:
 
     // Target management
     bool addTarget(const TargetConfig& config);
+    // New sessions pick up protocol settings saved by the app.
+    bool reloadIscsiConfig();
     void removeTarget(const std::string& targetName);
     void updateTarget(const TargetConfig& config);
     std::vector<TargetConfig> targets() const;

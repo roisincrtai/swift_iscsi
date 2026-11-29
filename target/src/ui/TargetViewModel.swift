@@ -30,6 +30,8 @@ private func cetusiscsi_runtime_add_target(
     _ mutualChapUsername: UnsafePointer<CChar>?,
     _ mutualChapSecret: UnsafePointer<CChar>?
 ) -> Bool
+@_silgen_name("cetusiscsi_runtime_reload_iscsi_config")
+private func cetusiscsi_runtime_reload_iscsi_config(_ handle: UnsafeMutableRawPointer?) -> Bool
 @_silgen_name("cetusiscsi_runtime_remove_target")
 private func cetusiscsi_runtime_remove_target(
     _ handle: UnsafeMutableRawPointer?,
@@ -489,6 +491,11 @@ class TargetViewModel: ObservableObject {
 
     init() {
         runtimeHandle = cetusiscsi_runtime_create()
+        // Settings edited in the app apply to the next sessions.
+        AppConfig.shared.onSaved = { [weak self] in
+            guard let handle = self?.runtimeHandle else { return }
+            _ = cetusiscsi_runtime_reload_iscsi_config(handle)
+        }
 
         // Register C++ → Swift log callback via thread-safe global trampoline
         _globalLogLock.lock()

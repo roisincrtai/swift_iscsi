@@ -91,6 +91,9 @@ public:
 
     void save();
     void load();
+    // Re-read only the iscsi section (protocol settings the app's settings
+    // UI writes to the same file); targets and disks are left alone.
+    bool reloadIscsiSection();
     void resetToDefaults();
 
     std::string configFilePath() const { return m_configPath; }

@@ -808,3 +808,12 @@ extern "C" void cetusiscsi_runtime_set_log_callback(void* handle, cetusiscsi_log
                  entry.message.c_str());
     });
 }
+
+extern "C" bool cetusiscsi_runtime_reload_iscsi_config(void* handle) {
+    if (handle == nullptr) {
+        return false;
+    }
+    TargetRuntime* runtime = static_cast<TargetRuntime*>(handle);
+    std::lock_guard<std::mutex> guard(runtime->lock);
+    return runtime->target && runtime->target->reloadIscsiConfig();
+}

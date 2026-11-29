@@ -26,6 +26,8 @@ bool cetusiscsi_runtime_add_target(void* handle,
                                 const char* mutual_chap_username,
                                 const char* mutual_chap_secret);
 bool cetusiscsi_runtime_remove_target(void* handle, const char* iqn);
+// Re-read the protocol settings (iscsi section) the app saved; applies to new sessions.
+bool cetusiscsi_runtime_reload_iscsi_config(void* handle);
 
 // Disk management
 bool cetusiscsi_runtime_add_disk(void* handle,

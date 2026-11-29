@@ -1,6 +1,5 @@
 import Foundation
 import Combine
-import Darwin   // getpwuid / getuid — real login home inside sandbox
 
 // ============================================================================
 // AppConfig — Global singleton configuration
@@ -32,31 +31,12 @@ import Darwin   // getpwuid / getuid — real login home inside sandbox
 
 let ISCSI_CONFIG_VERSION = 3
 
-// ── Real home directory (sandbox-safe) ──────────────────────────────────────
-//
-// In a sandboxed macOS app both `NSHomeDirectory()` and
-// `FileManager.default.homeDirectoryForCurrentUser` return the **container
-// path** (~/Library/Containers/<bundle-id>/Data), not /Users/<user>.
-// With the `com.apple.security.files.documents.read-write` entitlement
-// (which CetusISCSI-Target ships with) the sandbox *does* grant access to the
-// real /Users/<user>/Documents — but we still have to compute the path from
-// the real home, which `getpwuid(getuid())->pw_dir` returns even from inside
-// the container.  This is the same trick used by `platform::getHomeDirectory()`
-// in `shared/platform/macos/platform_paths.mm`, so the Swift UI and the C++
-// core resolve to the *same* `/Users/<user>/Documents/cetusiscsi/…` and keep
-// writing to the *same* `iscsi_target.json`.
-//
-// Declared at file scope so every type in this file (AppConfig, ConfigFileIO,
-// …) sees the same helper without having to qualify it.
+// The app's home: inside the App Sandbox this is the app container
+// (~/Library/Containers/<bundle id>/Data).  The C++ core resolves the same
+// directory with NSHomeDirectory() (platform::getHomeDirectory()), so both
+// read and write the same Documents/cetusiscsi/config/iscsi_target.json.
 fileprivate var realHomeDirectory: String {
-    if let pw = getpwuid(getuid()),
-       let cstr = pw.pointee.pw_dir {
-        let s = String(cString: cstr)
-        if !s.isEmpty { return s }
-    }
-    // Fallback — only hit if the passwd lookup fails, which shouldn't
-    // happen on a normal macOS user session.
-    return FileManager.default.homeDirectoryForCurrentUser.path
+    NSHomeDirectory()
 }
 
 // MARK: - AppConfig (Global ObservableObject Singleton)
@@ -180,8 +160,14 @@ class AppConfig: ObservableObject {
         // the dual-writer handoff safe.
         let preserved = ConfigFileIO.load(from: Self.configFilePath)
         let root = buildRoot(preserving: preserved)
-        _ = ConfigFileIO.save(root, to: Self.configFilePath)
+        if ConfigFileIO.save(root, to: Self.configFilePath) {
+            onSaved?()
+        }
     }
+
+    /// Called after the settings file is written, so the engine can pick up
+    /// the new protocol settings.
+    var onSaved: (() -> Void)?
 
     func loadFromDisk() {
         guard let root = ConfigFileIO.load(from: Self.configFilePath) else {
@@ -856,7 +842,7 @@ enum ConfigFileIO {
 
     private static func defaultVirtualDiskPath() -> String {
         // Uses the fileprivate `realHomeDirectory` declared near the top of
-        // this file (sandbox-safe: getpwuid-based), so the path matches the
+        // this file (the app container's home), so the path matches the
         // C++ side's `platform::getDefaultDiskPath()`.
         return "\(realHomeDirectory)/Documents/cetusiscsi/virtual_disk"
     }

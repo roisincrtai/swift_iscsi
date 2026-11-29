@@ -290,6 +290,22 @@ void TargetConfigManager::load()
     }
 }
 
+bool TargetConfigManager::reloadIscsiSection()
+{
+    IscsiConfig iscsi;
+    std::vector<DiskPersistentConfig> disks;
+    std::vector<TargetPersistentConfig> targets;
+    int savedVersion = ISCSI_CONFIG_VERSION;
+    if (!target_config_json::loadTargetConfigFromJsonFile(
+            m_configPath, savedVersion, iscsi, disks, targets)) {
+        return false;
+    }
+    m_iscsiConfig = iscsi;
+    m_iscsiConfig.configVersion = ISCSI_CONFIG_VERSION;
+    syncLegacyFromConfig();
+    return true;
+}
+
 void TargetConfigManager::resetToDefaults()
 {
     initDefaults();

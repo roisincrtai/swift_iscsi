@@ -82,6 +82,12 @@ bool IscsiTarget::addTarget(const TargetConfig& config) {
     return true;
 }
 
+bool IscsiTarget::reloadIscsiConfig() {
+    // Sessions read the config under m_stateLock when they are created.
+    std::unique_lock guard(m_stateLock);
+    return m_configManager && m_configManager->reloadIscsiSection();
+}
+
 void IscsiTarget::removeTarget(const std::string& targetName) {
     std::unique_lock guard(m_stateLock);
     if (!m_targets.count(targetName)) {
