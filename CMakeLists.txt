@@ -104,6 +104,13 @@ add_subdirectory(src/initiator)
 # built into build/posix-istgt/. Ships its own minimal libevent replacement
 # (poll(2)-based), so no 3rd-party libevent is required.
 # Disabled on Windows — the port is POSIX-only.
+# scsi-conformance — SCSI command conformance tests through the initiator's
+# iSCSI core; built into build/bin/.
+option(ENABLE_SCSI_CONFORMANCE "Build the scsi-conformance test tool" ON)
+if(ENABLE_SCSI_CONFORMANCE)
+    add_subdirectory(src/tools/scsi-conformance)
+endif()
+
 option(ENABLE_POSIX_ISTGT "Build posix-istgt reference target (POSIX only)" ON)
 if(ENABLE_POSIX_ISTGT AND NOT WIN32)
     add_subdirectory(src/tools/posix-istgt)

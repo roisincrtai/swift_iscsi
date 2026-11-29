@@ -21,6 +21,9 @@ file-backed virtual disks over iSCSI.
   TCP, platform paths.
 - **`src/tools/posix-istgt/`**: a POSIX port of the istgt target, used as a
   reference target for testing.
+- **`src/tools/scsi-conformance/`**: SCSI command conformance tests (SPC,
+  SBC, iSCSI residuals, queueing, task management) run through the
+  initiator's iSCSI core against any target.
 - **`src/submodules/macvm/`** (submodule): scriptable macOS guest VMs for
   testing the driver.
 - **`src/scripts/`**: packaging and test scripts; **`share/`**: icons and
@@ -56,6 +59,15 @@ cmake --preset macos -DCODE_SIGN_IDENTITY="<your signing identity>"
 
 `src/submodules/macvm/` is not part of this build. Fetch it with
 `git submodule update --init` and see its own README.
+
+## Test
+
+```sh
+build/bin/scsi-conformance --portal HOST[:PORT] --target IQN --write
+```
+
+`--write` overwrites part of the LUN. `--help` lists the login options
+(PDU and burst sizes, InitialR2T, ImmediateData, digests).
 
 ## Install
 
