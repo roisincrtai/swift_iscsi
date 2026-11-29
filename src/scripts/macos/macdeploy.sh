@@ -92,25 +92,30 @@ find_initiator_dext() {
     local dir
     local entry
     local -a glob_entries
+    # Every driver bundle found; the most recently built one wins, so a
+    # driver rebuilt on its own is not shadowed by an older copy that an
+    # app build left in another folder.
+    local -a found=()
     for dir in "${candidate_dirs[@]}"; do
         [[ -d "${dir}" ]] || continue
-
         for entry in "${preferred_names[@]}"; do
-            if [[ -d "${dir}/${entry}" ]]; then
-                echo "${dir}/${entry}"
-                return 0
-            fi
+            [[ -d "${dir}/${entry}" ]] && found+=("${dir}/${entry}")
         done
-
         glob_entries=("${dir}"/*.dext(N) "${dir}"/*.systemextension(N))
         for entry in "${glob_entries[@]}"; do
-            [[ -d "${entry}" ]] || continue
-            echo "${entry}"
-            return 0
+            [[ -d "${entry}" ]] && found+=("${entry}")
         done
     done
+    (( ${#found[@]} )) || return 1
 
-    return 1
+    local newest="" newest_time=0 t bin
+    for entry in "${(@u)found}"; do
+        bin="${entry}/$(basename "${entry}" .dext)"
+        [[ -f "${bin}" ]] || bin="${entry}"
+        t=$(stat -f %m "${bin}")
+        if (( t > newest_time )); then newest_time=$t; newest="${entry}"; fi
+    done
+    echo "${newest}"
 }
 
 embed_initiator_driver() {
