@@ -124,7 +124,7 @@ struct CetusISCSITargetApp: App {
             ZStack {
                 ContentView()
                     .environmentObject(viewModel)
-                    .frame(minWidth: 1197, minHeight: 757)
+                    .frame(minWidth: 860, minHeight: 540)
                     .onAppear {
                         menuController.viewModel = viewModel
                         menuController.installMinimalMainMenu()

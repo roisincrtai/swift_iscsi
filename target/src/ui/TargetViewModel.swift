@@ -253,6 +253,28 @@ struct IscsiTarget: Identifiable, Equatable {
     var writeIOPS: UInt64 = 0
 }
 
+extension IscsiTarget {
+    /// The user-editable settings the iSCSI engine needs to know about.
+    struct Settings: Equatable {
+        var alias: String
+        var listenAddress: String
+        var listenPort: UInt16
+        var chapRequired: Bool
+        var chapUsername: String
+        var chapSecret: String
+        var mutualChapEnabled: Bool
+        var mutualChapUsername: String
+        var mutualChapSecret: String
+    }
+
+    var settings: Settings {
+        Settings(alias: alias, listenAddress: listenAddress, listenPort: listenPort,
+                 chapRequired: chapRequired, chapUsername: chapUsername, chapSecret: chapSecret,
+                 mutualChapEnabled: mutualChapEnabled, mutualChapUsername: mutualChapUsername,
+                 mutualChapSecret: mutualChapSecret)
+    }
+}
+
 struct IscsiLUN: Identifiable, Equatable {
     let id: String  // LUN number as string
     let diskId: String
@@ -768,6 +790,44 @@ class TargetViewModel: ObservableObject {
         )
         targets.append(newTarget)
         addLog("Target created: \(iqn)", level: .info)
+    }
+
+    private var pendingSettingsApply: [String: DispatchWorkItem] = [:]
+
+    /// Pushes a target's edited settings (alias, CHAP, ...) to the engine and
+    /// the saved configuration shortly after the last edit, so typing in a
+    /// field does not re-apply on every keystroke.  New logins use them.
+    func scheduleApplyTargetSettings(id: String) {
+        pendingSettingsApply[id]?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.applyTargetSettings(id: id) }
+        pendingSettingsApply[id] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    func applyTargetSettings(id: String) {
+        pendingSettingsApply[id] = nil
+        guard let handle = runtimeHandle, let t = targets.first(where: { $0.id == id }) else { return }
+        let ok = t.id.withCString { cIqn in
+            t.alias.withCString { cAlias in
+                t.listenAddress.withCString { cAddr in
+                    t.chapUsername.withCString { cUser in
+                        t.chapSecret.withCString { cSecret in
+                            t.mutualChapUsername.withCString { cMutualUser in
+                                t.mutualChapSecret.withCString { cMutualSecret in
+                                    // add_target updates an existing target in place.
+                                    cetusiscsi_runtime_add_target(
+                                        handle, cIqn, cAlias, cAddr, t.listenPort,
+                                        t.chapRequired, cUser, cSecret,
+                                        t.mutualChapEnabled, cMutualUser, cMutualSecret)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        addLog(ok ? "Target settings applied: \(id)" : "Backend rejected target settings: \(id)",
+               level: ok ? .info : .error)
     }
 
     func removeTarget(id: String) {

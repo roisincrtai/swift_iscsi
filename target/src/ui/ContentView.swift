@@ -134,6 +134,16 @@ struct ToolbarView: View {
     }
 
     var body: some View {
+        // On a narrow window the row scrolls instead of widening the window.
+        ViewThatFits(in: .horizontal) {
+            buttonRow
+            ScrollView(.horizontal, showsIndicators: false) { buttonRow }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+    }
+
+    private var buttonRow: some View {
         HStack(spacing: 8) {
             // Start/Stop Portal (single toggle button)
             Button {
@@ -243,10 +253,9 @@ struct ToolbarView: View {
             .toggleStyle(.checkbox)
             .help("Show or hide the protocol log")
 
-            Spacer()
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

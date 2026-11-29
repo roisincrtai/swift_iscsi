@@ -191,6 +191,9 @@ struct TargetDetailView: View {
             configurePlotWindows()
             startRefreshTimer()
         }
+        .onChange(of: target.settings) {
+            viewModel.scheduleApplyTargetSettings(id: target.id)
+        }
         .onDisappear(perform: stopRefreshTimer)
     }
 
