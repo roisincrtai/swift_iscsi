@@ -136,9 +136,21 @@ public final class DextLoader: NSObject, OSSystemExtensionRequestDelegate {
         }
     }
 
+    /// Set when an activation found the same driver version already
+    /// active and cancelled the replacement: the request then fails with
+    /// "request canceled", which means "up to date".
+    private var cancelledAsUpToDate = false
+
     public func request(_ request: OSSystemExtensionRequest,
                         actionForReplacingExtension existing: OSSystemExtensionProperties,
                         withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
+        // Replacing a driver with the same version tears down the running
+        // one (and its disks) for nothing, and can leave it half-replaced.
+        if existing.bundleVersion == ext.bundleVersion,
+           existing.bundleShortVersion == ext.bundleShortVersion {
+            lock.lock(); cancelledAsUpToDate = true; lock.unlock()
+            return .cancel
+        }
         return .replace
     }
 
@@ -161,9 +173,18 @@ public final class DextLoader: NSObject, OSSystemExtensionRequestDelegate {
 
     public func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
         lock.lock()
+        let operation = pendingOperation
+        let upToDate = cancelledAsUpToDate
         pendingOperation = .none
+        cancelledAsUpToDate = false
         lock.unlock()
 
+        if upToDate, operation == .install,
+           (error as NSError).domain == OSSystemExtensionErrorDomain,
+           (error as NSError).code == OSSystemExtensionError.requestCanceled.rawValue {
+            onInstalled?()          // the same version is already active
+            return
+        }
         onInstallFailed?(error.localizedDescription)
     }
 
