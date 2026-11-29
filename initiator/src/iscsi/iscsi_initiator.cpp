@@ -85,9 +85,18 @@ IscsiSession* IscsiInitiator::createSession(const IscsiTargetInfo& target, const
 
         auto existing = m_sessionsByTarget.find(target.targetName);
         if (existing != m_sessionsByTarget.end()) {
-            IscsiLogger::instance()->warn("Initiator",
-                "Session already exists for target: " + target.targetName);
-            return existing->second.session;
+            // Still registered after its connection dropped: the caller logs
+            // the same session in again (keeping its DEXT target, i.e. the
+            // disk the system already has).
+            IscsiSession* session = existing->second.session;
+            if (session && session->state() == SessionState::LoggedIn) {
+                IscsiLogger::instance()->info("Initiator",
+                    "Already connected to target: " + target.targetName);
+            } else {
+                IscsiLogger::instance()->info("Initiator",
+                    "Reconnecting existing session for target: " + target.targetName);
+            }
+            return session;
         }
 
         auto context = std::make_unique<SessionContext>();

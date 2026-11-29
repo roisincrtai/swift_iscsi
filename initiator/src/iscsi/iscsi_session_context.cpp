@@ -973,6 +973,29 @@ void SessionContext::start() {
 }
 
 void SessionContext::activate() {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_session || m_stopped.load(std::memory_order_acquire)) {
+            return;
+        }
+        const SessionState state = m_session->state();
+        if (state != SessionState::LoggedOut && state != SessionState::Failed) {
+            // Logged in or a login is already running on the current
+            // connection: nothing to do, and the I/O thread must stay.
+            return;
+        }
+    }
+
+    // Re-login after the connection dropped.  ioLoop() returns when the
+    // socket fails, but m_ioRunning stays true until destroyIoThread(), so
+    // createIoThread() below would keep the dead thread and the new login
+    // would go out on a closed socket.  Retire the old thread first.  Done
+    // without m_mutex: a thread still inside readPdu() can need m_mutex in
+    // the Data-In target callback before it notices the disconnect.
+    if (m_ioThread.joinable()) {
+        destroyIoThread();
+    }
+
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_session || m_stopped.load(std::memory_order_acquire)) {
         return;

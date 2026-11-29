@@ -860,12 +860,35 @@ extern "C" bool swiftiscsi_initiator_connect_target(void* handle,
                                             mutual_chap_username,
                                             mutual_chap_secret);
 
+    // A session that is still registered (its connection dropped) is logged
+    // in again rather than replaced, so its DEXT target and the disk the
+    // system already has survive the reconnect.
+    const bool reconnecting = runtime->initiator.sessionForTarget(target.targetName) != nullptr;
+
     IscsiSession* session = runtime->initiator.createSession(target, creds);
     if (!session) {
         std::lock_guard<std::mutex> guard(runtime->lock);
         runtime->lastError = "Failed to create session";
         return false;
     }
+
+    // After a failed login: drop a new session, but keep a reconnecting one
+    // whose disk is attached (its I/O already fails back to the kernel while
+    // logged out), so a later Connect can retry without losing the disk.
+    // Only once the attempt has ended: a login still running is torn down.
+    auto dropFailedSession = [&]() {
+#ifdef __APPLE__
+        const SessionState st = session->state();
+        SessionContext* ctx = runtime->initiator.sessionContextForTarget(target.targetName);
+        if (reconnecting && ctx && ctx->dextBridge() &&
+            (st == SessionState::LoggedOut || st == SessionState::Failed)) {
+            IscsiLogger::instance()->warn("Initiator",
+                "Reconnect to " + target.targetName + " failed; keeping the disk attached");
+            return;
+        }
+#endif
+        runtime->initiator.removeSession(session);
+    };
 
     applySessionSettings(session, runtime->config.settings());
 
@@ -906,13 +929,13 @@ extern "C" bool swiftiscsi_initiator_connect_target(void* handle,
         runtime->loginWait = false;
         runtime->lastError = "Login timed out";
         lock.unlock();
-        runtime->initiator.removeSession(session);
+        dropFailedSession();
         return false;
     }
 
     if (!runtime->loginSuccess) {
         lock.unlock();
-        runtime->initiator.removeSession(session);
+        dropFailedSession();
         return false;
     }
 

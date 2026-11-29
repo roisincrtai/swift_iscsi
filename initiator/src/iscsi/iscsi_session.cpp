@@ -320,7 +320,9 @@ uint8_t* IscsiSession::lookupReadTargetForDataIn(uint32_t initiatorTaskTag,
 }
 
 void IscsiSession::login() {
-    if (m_loginInProgress || state() != SessionState::LoggedOut) {
+    const SessionState current = state();
+    if (m_loginInProgress ||
+        (current != SessionState::LoggedOut && current != SessionState::Failed)) {
         if (m_loginFailedCallback) {
             m_loginFailedCallback("Already logged in or login in progress");
         }
@@ -328,6 +330,20 @@ void IscsiSession::login() {
     }
 
     IscsiLogger::instance()->info("Session", "Login starting to " + m_targetInfo.targetName);
+
+    // Every login() creates a new iSCSI session (ERL 0 recovery after a
+    // dropped connection reuses this object).  Same ISID with TSIH 0 is
+    // session reinstatement (RFC 7143 §6.3.5): the target retires any
+    // half-dead session it still holds for us.  A stale TSIH would instead
+    // ask to join the old session, and a stale ExpStatSN would make
+    // updateWindowFromPduLocked() treat the new session's StatSNs as old.
+    m_tsih = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_taskMutex);
+        m_expStatSN = 0;
+    }
+    m_transportStallDisconnectIssued.store(false, std::memory_order_release);
+
     m_loginInProgress = true;
     m_currentLoginStage = LoginStage::SecurityNegotiation;
     setState(SessionState::LoginInProgress);
