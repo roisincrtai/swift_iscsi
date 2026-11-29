@@ -30,8 +30,8 @@ file-backed virtual disks over iSCSI.
   macvm guest.
 - **`src/submodules/macvm/`** (submodule): scriptable macOS guest VMs for
   testing the driver.
-- **`src/scripts/`**: packaging and test scripts; **`src/share/`**: icons and
-  design notes.
+- **`src/scripts/`**: packaging and test scripts; **`src/share/`**: icons and the
+  architecture spec (`src/share/doc/architecture.md`).
 
 ## Build
 
