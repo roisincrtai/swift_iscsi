@@ -41,7 +41,15 @@ asuser() { timeout "${2:-60}" "$MACVM" exec "$VM" --user "$GUEST_USER" -- sh -c 
 # Notification banners pile up over the right of the screen; clear them.
 # Clicking a banner dismisses it for good (restarting NotificationCenter
 # would only show the pending ones again).
-clear_banners() { steps 'click? "Not Ejected" 0.5; wait 0.5; click? "Not Ejected" 0.5; wait 0.5; click? "Not Ejected" 0.5'; }
+clear_banners() {
+    local i p
+    for i in 1 2 3 4 5; do
+        p=$(timeout 60 "$MACVM" ocr "$VM" 2>/dev/null | grep -F "Not Ejected" | head -1 | sed -E 's/^ *\[([0-9]+),([0-9]+)\].*/\1 \2/')
+        [ -n "$p" ] || return 0
+        # Hovering shows the banner's close button at its top-left corner.
+        steps "move ${p% *} ${p#* }; wait 0.6; click $(( ${p% *} - 248 )) $(( ${p#* } - 27 )); wait 0.8"
+    done
+}
 front()  { clear_banners; asuser "open -a '$1'"; sleep 1.5; steps 'click? "Ignore" 0.5; key escape; wait 0.3; key escape; wait 0.3'; }
 # pos LABEL -> "x y" of the label's centre on screen (OCR).
 pos()    { timeout 60 "$MACVM" ocr "$VM" 2>/dev/null | grep -F -- "$1" | head -1 | sed -E 's/^ *\[([0-9]+),([0-9]+)\].*/\1 \2/'; }
@@ -52,6 +60,11 @@ at()     { local p; p=$(pos "$1"); [ -n "$p" ] || return 1; steps "click $(( ${p
 tree()   { local p; p=$(timeout 60 "$MACVM" ocr "$VM" 2>/dev/null | grep -F -- "$1" |
                         sed -E 's/^ *\[([0-9]+),([0-9]+)\].*/\1 \2/' | awk '$1 < 600' | head -1)
            [ -n "$p" ] || return 1; steps "click ${p% *} ${p#* }; ${2:-wait 1}"; }
+# click_last LABEL: clicks the lowest match on screen (a dialog's button
+# rather than a toolbar button of the same name).
+click_last() { local p; p=$(timeout 60 "$MACVM" ocr "$VM" 2>/dev/null | grep -F -- "$1" |
+                   sed -E 's/^ *\[([0-9]+),([0-9]+)\].*/\2 \1/' | sort -n | tail -1)
+               [ -n "$p" ] || return 1; steps "click ${p#* } ${p% *}; ${2:-wait 1}"; }
 DEL40=$(for i in $(seq 40); do printf 'key delete; '; done)
 alive()  { guest "pgrep -fq '/$1.app/Contents/MacOS/'" ; }
 disks()  { guest "diskutil list external physical | grep -c '^/dev/disk'" | tr -d ' '; }
@@ -91,7 +104,13 @@ connect_target() {
 disconnect_target() {
     unmount_all
     front "$INITIATOR_APP"
-    steps 'click "Disconnect"; wait 4; settle 2'
+    local i
+    for i in 1 2 3; do
+        steps 'click "Disconnect"; wait 4; settle 2'
+        until_ "[ \$(diskutil list external physical | grep -c '^/dev/disk') -eq 0 ]" 10 && return 0
+        tree "${TARGET_IQN:0:24}" 'wait 1'          # select the session, try again
+    done
+    return 1
 }
 
 check() {   # check NAME COMMAND...
@@ -165,6 +184,9 @@ t_portal_restart_with_session() {
 
 # Logs in from the command line (scsi-conformance in the guest), independent
 # of the initiator app: prints "ok" or "refused".
+# cli_expect SECRET ok|refused: retries for a few seconds (the app applies
+# edits shortly after the last keystroke).
+cli_expect() { local i r; for i in 1 2 3 4 5 6; do r=$(cli_login "$1"); [ "$r" = "$2" ] && { echo "$r"; return 0; }; sleep 1; done; echo "$r"; }
 cli_login() {   # cli_login SECRET
     local mutual=""; [ -n "$MUTUAL_USER" ] && mutual="--mutual $MUTUAL_USER:$MUTUAL_SECRET"
     guest "$CONFORMANCE --portal 127.0.0.1:3260 --target $TARGET_IQN --chap $CHAP_USER:$1 $mutual --only spc.test-unit-ready 2>&1 | grep -q ' passed' && echo ok || echo refused"
@@ -179,10 +201,10 @@ t_live_chap_change() {
     shows "$CHAP_USER" || { echo "saved CHAP username not shown (fields blank after relaunch)"; return 1; }
     at "Secret:" 560 50 "key cmd+a; key delete; type changedsecret99; key tab; wait 2"
     local old new kept=1
-    old=$(cli_login "$CHAP_SECRET"); new=$(cli_login changedsecret99)
+    old=$(cli_expect "$CHAP_SECRET" refused); new=$(cli_expect changedsecret99 ok)
     [ "$(disks)" -gt 0 ] || kept=0
     at "Secret:" 560 50 "key cmd+a; key delete; type $CHAP_SECRET; key tab; wait 2"
-    local restored; restored=$(cli_login "$CHAP_SECRET")
+    local restored; restored=$(cli_expect "$CHAP_SECRET" ok)
     [ "$old" = refused ] || { echo "old secret still accepted after the change"; return 1; }
     [ "$new" = ok ] || { echo "new secret not accepted"; return 1; }
     [ $kept -eq 1 ] || { echo "the live session dropped on a CHAP change"; return 1; }
@@ -210,7 +232,7 @@ t_discover_unreachable() {
     at "Host:" 420 0 "key cmd+a; type 10.255.255.1; wait 0.5"
     chap_off
     local t0=$SECONDS
-    steps 'key return; wait 1'
+    click_last "Discover" 'wait 1'
     local i; for i in $(seq 40); do shows "Discovery failed" && break; sleep 1; done
     local took=$((SECONDS-t0))
     shows "Discovery failed" || { echo "no failure shown after ${took}s"; return 1; }
@@ -295,7 +317,7 @@ rediscover() {
     open_discover || return 1
     at "Host:" 420 0 "key cmd+a; type 127.0.0.1; wait 0.3"
     fill_chap "$CHAP_USER" "$CHAP_SECRET" "$MUTUAL_USER" "$MUTUAL_SECRET"
-    steps 'key return; wait 5; settle 2'
+    click_last "Discover" 'wait 5; settle 2'
 }
 
 t_wrong_chap_message() {
@@ -303,7 +325,7 @@ t_wrong_chap_message() {
     open_discover || { echo "Discover dialog did not open"; return 1; }
     at "Host:" 420 0 "key cmd+a; type 127.0.0.1; wait 0.3"
     fill_chap "$CHAP_USER" wrongsecret123
-    steps 'key return; wait 5; settle 2'
+    click_last "Discover" 'wait 5; settle 2'
     connect_target
     local ok=0; screen | grep -qiE "authentication failed" && ok=1
     rediscover                       # put the right credentials back
