@@ -59,10 +59,10 @@ set(TARGET_CPP_SOURCES
 
 set(TARGET_SWIFT_SOURCES
     # Shared UI helpers (used by both target and initiator)
-    ${CMAKE_CURRENT_SOURCE_DIR}/../shared/ui/RealtimePlotView.swift
-    ${CMAKE_CURRENT_SOURCE_DIR}/../shared/ui/FormatHelpers.swift
-    ${CMAKE_CURRENT_SOURCE_DIR}/../shared/ui/StandardMenus.swift
-    ${CMAKE_CURRENT_SOURCE_DIR}/../shared/logging/LogFormatting.swift
+    ${CMAKE_SOURCE_DIR}/src/shared/ui/RealtimePlotView.swift
+    ${CMAKE_SOURCE_DIR}/src/shared/ui/FormatHelpers.swift
+    ${CMAKE_SOURCE_DIR}/src/shared/ui/StandardMenus.swift
+    ${CMAKE_SOURCE_DIR}/src/shared/logging/LogFormatting.swift
 
     # Config (Swift-side JSON persistence — matches Qt TargetConfigManager)
     src/ui/ConfigManager.swift
@@ -115,7 +115,7 @@ if(APPLE)
     # App icon resource
     set(APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/cetusiscsi_target.icns")
     set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
-    set(APP_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/../license.txt")
+    set(APP_LICENSE "${CMAKE_SOURCE_DIR}/license.txt")
     set_source_files_properties(${APP_LICENSE} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
 
     # Foundation-backed JSON I/O for target config.  Uses NSJSONSerialization
@@ -158,10 +158,10 @@ target_include_directories(CetusISCSI-Target PRIVATE
     src/iscsi
     src/lun
     src/storage
-    ${CMAKE_CURRENT_SOURCE_DIR}/../shared
-    ${CMAKE_CURRENT_SOURCE_DIR}/../shared/iscsi
-    ${CMAKE_CURRENT_SOURCE_DIR}/../shared/scsi
-    ${CMAKE_CURRENT_SOURCE_DIR}/../shared/net
+    ${CMAKE_SOURCE_DIR}/src/shared
+    ${CMAKE_SOURCE_DIR}/src/shared/iscsi
+    ${CMAKE_SOURCE_DIR}/src/shared/scsi
+    ${CMAKE_SOURCE_DIR}/src/shared/net
 )
 
 # Link against shared iSCSI library
@@ -203,7 +203,7 @@ if(APPLE)
         XCODE_ATTRIBUTE_CLANG_CXX_LANGUAGE_STANDARD "c++17"
         # Swift C++ Interoperability (Swift 5.9+)
         XCODE_ATTRIBUTE_SWIFT_OBJC_INTEROP_MODE "objcxx"
-        XCODE_ATTRIBUTE_OTHER_SWIFT_FLAGS "-cxx-interoperability-mode=default -Xcc -fmodule-map-file=${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/module.modulemap -Xcc -fmodule-map-file=${CMAKE_CURRENT_SOURCE_DIR}/../shared/module.modulemap"
+        XCODE_ATTRIBUTE_OTHER_SWIFT_FLAGS "-cxx-interoperability-mode=default -Xcc -fmodule-map-file=${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/module.modulemap -Xcc -fmodule-map-file=${CMAKE_SOURCE_DIR}/src/shared/module.modulemap"
     )
 
     # Entitlements — sandbox OFF (matches Qt reference)

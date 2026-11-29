@@ -86,7 +86,7 @@ foreach(CONFIG Release Debug RelWithDebInfo MinSizeRel)
 endforeach()
 
 # Shared C++ library (iSCSI/SCSI protocol + networking)
-add_subdirectory(shared)
+add_subdirectory(src/shared)
 
 # DriverKit extension (standalone target)
 add_subdirectory(src/driver)
@@ -94,7 +94,7 @@ add_subdirectory(src/driver)
 # Target application (iSCSI server)
 # - macOS: SwiftUI app bundle (cmake -GXcode)
 # - Linux/Windows: Headless C++ server
-add_subdirectory(target)
+add_subdirectory(src/target)
 
 # Initiator application (iSCSI client)
 add_subdirectory(src/initiator)

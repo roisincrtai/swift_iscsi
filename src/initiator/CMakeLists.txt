@@ -30,10 +30,10 @@ set(INITIATOR_CPP_SOURCES
 )
 
 set(INITIATOR_SWIFT_SOURCES
-    ${CMAKE_SOURCE_DIR}/shared/ui/RealtimePlotView.swift
-    ${CMAKE_SOURCE_DIR}/shared/ui/FormatHelpers.swift
-    ${CMAKE_SOURCE_DIR}/shared/ui/StandardMenus.swift
-    ${CMAKE_SOURCE_DIR}/shared/logging/LogFormatting.swift
+    ${CMAKE_SOURCE_DIR}/src/shared/ui/RealtimePlotView.swift
+    ${CMAKE_SOURCE_DIR}/src/shared/ui/FormatHelpers.swift
+    ${CMAKE_SOURCE_DIR}/src/shared/ui/StandardMenus.swift
+    ${CMAKE_SOURCE_DIR}/src/shared/logging/LogFormatting.swift
 
     src/initiator_app.swift
     src/ui/mainwindow.swift
@@ -62,7 +62,7 @@ if(APPLE)
         src/driver_loader/macos/dext_bridge.cpp
 
         # NSJSONSerialization-based config persistence (Foundation).
-        # Mirrors target/src/config/target_config_manager_json.mm.
+        # Mirrors src/target/src/config/target_config_manager_json.mm.
         src/config/config_manager_json.mm
     )
 
@@ -106,9 +106,9 @@ target_include_directories(CetusISCSI-Initiator PRIVATE
     src/bonjour
     src/driver_loader/macos
     ${CMAKE_SOURCE_DIR}/src/driver/macos/CetusISCSIDext
-    ${CMAKE_SOURCE_DIR}/shared
-    ${CMAKE_SOURCE_DIR}/shared/iscsi
-    ${CMAKE_SOURCE_DIR}/shared/net
+    ${CMAKE_SOURCE_DIR}/src/shared
+    ${CMAKE_SOURCE_DIR}/src/shared/iscsi
+    ${CMAKE_SOURCE_DIR}/src/shared/net
 )
 
 target_link_libraries(CetusISCSI-Initiator PRIVATE iscsi_shared)
@@ -145,7 +145,7 @@ if(APPLE)
         XCODE_ATTRIBUTE_SWIFT_VERSION "5.9"
         XCODE_ATTRIBUTE_CLANG_CXX_LANGUAGE_STANDARD "c++17"
         XCODE_ATTRIBUTE_SWIFT_OBJC_INTEROP_MODE "objcxx"
-        XCODE_ATTRIBUTE_OTHER_SWIFT_FLAGS "-cxx-interoperability-mode=default -Xcc -fmodule-map-file=${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/module.modulemap -Xcc -fmodule-map-file=${CMAKE_SOURCE_DIR}/shared/module.modulemap"
+        XCODE_ATTRIBUTE_OTHER_SWIFT_FLAGS "-cxx-interoperability-mode=default -Xcc -fmodule-map-file=${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/module.modulemap -Xcc -fmodule-map-file=${CMAKE_SOURCE_DIR}/src/shared/module.modulemap"
         XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/CetusISCSI-Initiator.entitlements"
     )
 

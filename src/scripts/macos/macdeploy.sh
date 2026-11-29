@@ -51,7 +51,7 @@ warn()  { printf '%b\n' "${YELLOW}[deploy]${NC} $*"; }
 INITIATOR_DEXT_DST=""
 INITIATOR_DEXT_DEPLOY_COPY=""
 INITIATOR_APP_ENTITLEMENTS="${REPO_ROOT}/src/initiator/CetusISCSI-Initiator.entitlements"
-TARGET_APP_ENTITLEMENTS="${REPO_ROOT}/target/CetusISCSI-Target.entitlements"
+TARGET_APP_ENTITLEMENTS="${REPO_ROOT}/src/target/CetusISCSI-Target.entitlements"
 DRIVER_DEXT_ENTITLEMENTS="${REPO_ROOT}/src/driver/macos/CetusISCSIDext/CetusISCSIDext.entitlements"
 
 find_initiator_dext() {
@@ -210,12 +210,17 @@ stage_signed_driver_copy() {
 if [[ -z "$IDENTITY" ]]; then
     IDENTITIES=$(security find-identity -v -p codesigning 2>/dev/null || true)
 
-    # Prefer Apple Development
-    IDENTITY=$(echo "$IDENTITIES" | grep '"Apple Development:' | grep -v 'CSSMERR_TP_CERT_REVOKED' | head -1 | sed 's/.*"\(.*\)"/\1/')
-
-    # Fallback: Developer ID Application
-    if [[ -z "$IDENTITY" ]]; then
-        IDENTITY=$(echo "$IDENTITIES" | grep '"Developer ID Application:' | grep -v 'CSSMERR_TP_CERT_REVOKED' | head -1 | sed 's/.*"\(.*\)"/\1/')
+    # Prefer Apple Development, then Developer ID Application.  Pick the
+    # certificate by its SHA-1 hash: codesign accepts it, and unlike the
+    # display name it has no non-ASCII characters to mangle.
+    pick_identity() {
+        echo "$IDENTITIES" | grep "\"$1" | grep -v 'CSSMERR_TP_CERT_REVOKED' | head -1
+    }
+    LINE=$(pick_identity "Apple Development:")
+    [[ -z "$LINE" ]] && LINE=$(pick_identity "Developer ID Application:")
+    if [[ -n "$LINE" ]]; then
+        IDENTITY=$(echo "$LINE" | awk '{print $2}')
+        IDENTITY_NAME=$(echo "$LINE" | sed 's/.*"\(.*\)"/\1/')
     fi
 
     # Fallback: ad-hoc
@@ -226,7 +231,7 @@ fi
 
 # --- Sign ---
 info "=== Signing ${APP_STEM} ==="
-info "  Certificate: $IDENTITY"
+info "  Certificate: ${IDENTITY_NAME:-$IDENTITY}"
 
 mkdir -p "$DEPLOY_DIR"
 rm -rf "$SIGNED_APP"

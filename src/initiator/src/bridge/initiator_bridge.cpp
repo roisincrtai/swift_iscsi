@@ -1230,7 +1230,7 @@ extern "C" void cetusiscsi_initiator_set_log_callback(void* handle, cetusiscsi_i
     IscsiLogger::instance()->setLogCallback([callback](const LogEntry& entry) {
         std::string levelStr = IscsiLogger::levelToString(entry.level);
 
-        // No fprintf-to-stderr here.  shared/iscsi/iscsi_logger.cpp already
+        // No fprintf-to-stderr here.  src/shared/iscsi/iscsi_logger.cpp already
         // mirrors every log() call to stderr (shared/ logging is the
         // single source for the launching terminal), so writing again
         // here would produce two identical lines per log entry.

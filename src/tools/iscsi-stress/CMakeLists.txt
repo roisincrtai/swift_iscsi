@@ -24,9 +24,9 @@ target_include_directories(iscsi-stress PRIVATE
     ${INITIATOR_DIR}/src/iscsi
     ${INITIATOR_DIR}/src/driver_loader/macos
     ${CMAKE_SOURCE_DIR}/src/driver/macos/CetusISCSIDext
-    ${CMAKE_SOURCE_DIR}/shared
-    ${CMAKE_SOURCE_DIR}/shared/iscsi
-    ${CMAKE_SOURCE_DIR}/shared/net
+    ${CMAKE_SOURCE_DIR}/src/shared
+    ${CMAKE_SOURCE_DIR}/src/shared/iscsi
+    ${CMAKE_SOURCE_DIR}/src/shared/net
 )
 target_link_libraries(iscsi-stress PRIVATE iscsi_shared)
 if(APPLE)

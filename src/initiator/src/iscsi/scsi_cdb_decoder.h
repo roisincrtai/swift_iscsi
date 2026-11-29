@@ -9,9 +9,9 @@
 //   "MODE_SENSE_6 DBD=0 PC=0 page=0x3F subpage=0x00 allocLen=192"
 //
 // The format mirrors the per-opcode log lines the target emits in
-// target/src/iscsi/iscsi_target_session.cpp so that initiator + target
+// src/target/src/iscsi/iscsi_target_session.cpp so that initiator + target
 // logs can be visually paired.  We deliberately do NOT depend on any
-// target/ or shared/ code — the decoder is initiator-side only.
+// src/target/ or src/shared/ code — the decoder is initiator-side only.
 //
 // Unknown opcodes fall back to a hex dump of the CDB so anything we
 // don't explicitly decode is still identifiable in the log.
