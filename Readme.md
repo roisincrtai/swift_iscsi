@@ -84,6 +84,15 @@ Signing is automatic through the account signed in to Xcode. `--method`,
 `--only target|initiator`, `--package-only` and `--validate-only` narrow a
 run; `--help` lists them and the environment variables.
 
+```sh
+src/scripts/macos/distribute.sh --check-profiles
+```
+
+downloads fresh provisioning profiles from Apple (Developer ID; add
+`--method appstore` for the Store ones) and checks that each grants the
+restricted entitlements the apps and the driver ask for. It uses the existing
+build, so build first.
+
 ## Test
 
 ```sh

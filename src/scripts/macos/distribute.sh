@@ -12,8 +12,14 @@ Usage: distribute.sh [TARGET-NOTARY INITIATOR-NOTARY DRIVER-NOTARY]
        distribute.sh --method direct [--only target|initiator] [TARGET-NOTARY INITIATOR-NOTARY DRIVER-NOTARY]
        distribute.sh [--method appstore] [--only target|initiator] [--package-only]
        distribute.sh [--method appstore] --validate-only package.pkg
+       distribute.sh [--method direct|appstore] [--only target|initiator] --check-profiles
 
 With no method, the script runs both distribution methods.
+
+--check-profiles downloads fresh provisioning profiles from Apple for each
+App ID (Developer ID for direct, the default; Mac App Store for appstore) and
+checks that they grant every restricted entitlement the apps and the driver
+ask for.  It exports the existing build/unsigned output, so build first.
 
 The direct method exports each app signed with Developer ID, has Apple
 notarize it and staples the ticket, and writes a ZIP per app under
@@ -63,6 +69,7 @@ while (( $# )); do
             case "${2:-}" in target|initiator) only=$2; shift 2 ;; *) usage >&2; exit 2 ;; esac ;;
         --help|-h) usage; exit 0 ;;
         --package-only) mode=package; method=${method:-appstore}; shift ;;
+        --check-profiles) mode=check; shift ;;
         --validate-only)
             [[ $# == 2 ]] || { usage >&2; exit 2; }
             mode=validate
@@ -79,6 +86,7 @@ if (( ${#args[@]} )); then
     [[ ${#args[@]} == 3 && "$method" != appstore && "$mode" == auto ]] || { usage >&2; exit 2; }
     notary_target=${args[0]}; notary_initiator=${args[1]}; notary_driver=${args[2]}
 fi
+[[ "$mode" == check ]] && method=${method:-direct}
 method=${method:-both}
 
 root=$(cd -- "$(dirname -- "$0")/../../.." && pwd -P)
@@ -120,18 +128,32 @@ if [[ "$mode" != validate ]]; then
         fail "Select your Apple Developer team in Xcode or set CETUS_STORE_TEAM_ID to its team ID."
 fi
 
+# --check-profiles moves the cached profiles of the checked App IDs aside so
+# Xcode has to download fresh ones.  Whatever is still set aside when the
+# script ends (no fresh replacement arrived) goes back where it was.
+restore_cached_profiles() {
+    [[ -f "$work/cached.list" ]] || return 0
+    local app_id dir name
+    while IFS=$'\t' read -r app_id dir name; do
+        [[ -f "$work/cached/$name" ]] && mv -- "$work/cached/$name" "$dir/$name"
+    done < "$work/cached.list"
+    /bin/rm -f "${work:?}/cached.list"
+    /bin/rmdir "$work/cached" 2>/dev/null || true
+}
+
 work=$(/usr/bin/mktemp -d /tmp/cetus-iscsi-distribute.XXXXXXXX)
 cleanup() {
+    restore_cached_profiles
     if [[ "${CETUS_STORE_KEEP_LOGS:-}" == 1 ]]; then
         printf 'Private diagnostic logs: %s\n' "$work/logs" >&2
     else
         /bin/rm -rf "${work:?}/logs"
     fi
-    /bin/rm -rf "${work:?}/archives" "${work:?}/export" "${work:?}/private_keys"
+    /bin/rm -rf "${work:?}/archives" "${work:?}/export" "${work:?}/private_keys" "${work:?}/profiles"
     /bin/rm -f "${work:?}/ExportOptions.plist"
     /bin/rmdir "$work" 2>/dev/null || true
 }
-trap cleanup EXIT
+trap 'rc=$?; cleanup; exit "$rc"' EXIT
 mkdir "$work/logs"
 
 run() {
@@ -167,7 +189,7 @@ initiator_ent="$root/src/initiator/CetusISCSI-Initiator.entitlements"
 target_ent="$root/src/target/CetusISCSI-Target.entitlements"
 driver_ent="$root/src/driver/macos/CetusISCSIDext/CetusISCSIDext.entitlements"
 
-if [[ "${CETUS_SKIP_BUILD:-}" != 1 ]]; then
+if [[ "${CETUS_SKIP_BUILD:-}" != 1 && "$mode" != check ]]; then
     targets=()
     want initiator && targets+=(CetusISCSI-Initiator)
     want target && targets+=(CetusISCSI-Target)
@@ -247,6 +269,11 @@ stage_and_export() {   # stage_and_export APP_NAME BUNDLE_ID ENTITLEMENTS SCHEME
     /usr/bin/plutil -insert CreationDate -date "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)" "$plist"
     /usr/bin/plutil -insert Name -string "${name%.app}" "$plist"
     /usr/bin/plutil -insert SchemeName -string "$scheme" "$plist"
+    if [[ "$mode" == check ]]; then   # a failed export is a finding, not the end
+        /usr/bin/xcodebuild -exportArchive -archivePath "$archive" -exportPath "$work/export/$scheme" \
+            -exportOptionsPlist "$work/ExportOptions.plist" "${auth[@]}" > "$work/logs/Export-$scheme.log" 2>&1
+        return
+    fi
     run "Export-$scheme" /usr/bin/xcodebuild -exportArchive -archivePath "$archive" \
         -exportPath "$work/export/$scheme" -exportOptionsPlist "$work/ExportOptions.plist" "${auth[@]}"
 }
@@ -315,6 +342,147 @@ distribute_app() {   # distribute_app APP_NAME BUNDLE_ID ENTITLEMENTS SCHEME NOT
         validate "$out"
     fi
 }
+
+# ---------------------------------------------------------------- profile check
+
+profile_dirs=("$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles")
+profile_kind=direct
+[[ "$method" == appstore ]] && profile_kind=store
+
+keypath() { printf '%s' "${1//./\\.}"; }   # plutil key path for a dotted key
+
+profile_kind_of() {   # profile_kind_of DECODED.plist
+    if /usr/bin/plutil -extract ProvisionsAllDevices xml1 -o /dev/null "$1" 2>/dev/null; then printf direct
+    elif /usr/bin/plutil -extract ProvisionedDevices xml1 -o /dev/null "$1" 2>/dev/null; then printf development
+    else printf store; fi
+}
+
+profiles_for() {   # profiles_for APP_ID: installed profiles of the checked kind for the App ID
+    local app_id=$1 dir f decoded="$work/profiles/probe.plist"
+    mkdir -p "$work/profiles"
+    shopt -s nullglob
+    for dir in "${profile_dirs[@]}"; do
+        for f in "$dir"/*.provisionprofile "$dir"/*.mobileprovision; do
+            /usr/bin/security cms -D -i "$f" -o "$decoded" 2>/dev/null || continue
+            [[ "$(/usr/bin/plutil -extract "Entitlements.$(keypath com.apple.application-identifier)" raw "$decoded" 2>/dev/null)" == "$team.$app_id" ]] || continue
+            [[ "$(profile_kind_of "$decoded")" == "$profile_kind" ]] || continue
+            printf '%s\n' "$f"
+        done
+    done
+    shopt -u nullglob
+}
+
+values() {   # values PLIST KEYPATH: the value, or an array's elements, one per line
+    local type n i
+    type=$(/usr/bin/plutil -type "$2" "$1" 2>/dev/null) || return 1
+    if [[ "$type" == array ]]; then
+        n=$(/usr/bin/plutil -extract "$2" raw "$1")
+        for (( i = 0; i < n; i++ )); do /usr/bin/plutil -extract "$2.$i" raw "$1"; printf '\n'; done
+    else
+        /usr/bin/plutil -extract "$2" raw "$1"; printf '\n'
+    fi
+}
+
+check_app_id() {   # check_app_id APP_ID ENTITLEMENTS: 0 when the profile grants everything
+    # (macOS bash 3.2 treats an empty array as unset under set -u: count separately.)
+    local app_id=$1 ent=$2 keys=() nkeys=0 key profile= created= f newest=
+    while IFS= read -r key; do keys+=("$key"); nkeys=$((nkeys + 1)); done < <(/usr/bin/plutil -p "$ent" |
+        /usr/bin/sed -nE 's/^  "(com\.apple\.developer\.[^"]+)" =>.*/\1/p')
+    while IFS= read -r f; do
+        /usr/bin/security cms -D -i "$f" -o "$work/profiles/candidate.plist" 2>/dev/null || continue
+        created=$(/usr/bin/plutil -extract CreationDate raw "$work/profiles/candidate.plist")
+        if [[ -z "$newest" || "$created" > "$newest" ]]; then
+            newest=$created; profile=$f
+            /bin/cp -f "$work/profiles/candidate.plist" "$work/profiles/$app_id.plist"
+        fi
+    done < <(profiles_for "$app_id")
+    printf '\n%s\n' "$app_id"
+    if [[ -z "$profile" ]]; then
+        if (( nkeys == 0 )); then
+            printf '  OK        no restricted entitlements, no profile needed\n'
+            return 0
+        fi
+        printf '  MISSING   Apple returned no %s profile\n' "$profile_kind"
+        return 1
+    fi
+    printf '  profile   %s, downloaded from Apple (created %s)\n' \
+        "$(/usr/bin/plutil -extract Name raw "$work/profiles/$app_id.plist")" "$newest"
+    # The fresh profile replaces the copies set aside for this App ID.
+    if [[ -f "$work/cached.list" ]]; then
+        local id dir name
+        while IFS=$'\t' read -r id dir name; do
+            [[ "$id" == "$app_id" ]] && /bin/rm -f "${work:?}/cached/$name"
+        done < "$work/cached.list"
+    fi
+    local ok=0 want granted w g found
+    (( nkeys )) || printf '  OK        no restricted entitlements\n'
+    for key in ${keys[@]+"${keys[@]}"}; do
+        want=$(values "$ent" "$(keypath "$key")")
+        if ! granted=$(values "$work/profiles/$app_id.plist" "Entitlements.$(keypath "$key")"); then
+            printf '  MISSING   %s\n            wants:   %s\n' "$key" "$(printf '%s' "$want" | /usr/bin/paste -sd, -)"
+            ok=1; continue
+        fi
+        found=1
+        while IFS= read -r w; do
+            local hit=0
+            while IFS= read -r g; do
+                # shellcheck disable=SC2053
+                [[ "$w" == "$g" || ( "$g" == *'*' && "$w" == $g ) ]] && hit=1
+            done <<< "$granted"
+            (( hit )) || found=0
+        done <<< "$want"
+        if (( found )); then
+            printf '  OK        %s\n' "$key"
+        else
+            printf '  MISMATCH  %s\n            wants:   %s\n            granted: %s\n' "$key" \
+                "$(printf '%s' "$want" | /usr/bin/paste -sd, -)" "$(printf '%s' "$granted" | /usr/bin/paste -sd, -)"
+            ok=1
+        fi
+    done
+    return "$ok"
+}
+
+check_profiles() {
+    local checks=() entry app_id ent scheme f status=0
+    want target && checks+=("com.cetuslab.cetusiscsi.target|$target_ent")
+    want initiator && checks+=("com.cetuslab.cetusiscsi.initiator|$initiator_ent" "$driver_id|$driver_ent")
+    mkdir -p "$work/cached"
+    for entry in "${checks[@]}"; do
+        app_id=${entry%%|*}
+        while IFS= read -r f; do
+            mv -- "$f" "$work/cached/" &&
+                printf '%s\t%s\t%s\n' "$app_id" "$(dirname -- "$f")" "$(basename -- "$f")" >> "$work/cached.list"
+        done < <(profiles_for "$app_id")
+    done
+    printf 'Fetching %s profiles from Apple\n' "$profile_kind"
+    local failed=()
+    if want target; then
+        stage_and_export "$target_app" com.cetuslab.cetusiscsi.target "$target_ent" CetusISCSI-Target || failed+=(CetusISCSI-Target)
+    fi
+    if want initiator; then
+        stage_and_export "$initiator_app" com.cetuslab.cetusiscsi.initiator "$initiator_ent" CetusISCSI-Initiator || failed+=(CetusISCSI-Initiator)
+    fi
+    for entry in "${checks[@]}"; do
+        IFS='|' read -r app_id ent <<< "$entry"
+        check_app_id "$app_id" "$ent" || status=1
+    done
+    for scheme in ${failed[@]+"${failed[@]}"}; do
+        printf '\nXcode could not export %s:\n' "$scheme"
+        /usr/bin/grep -E '^error: ' "$work/logs/Export-$scheme.log" | /usr/bin/sed 's/^/  /' || true
+        status=1
+    done
+    if (( status )); then
+        printf '\nThe profiles do not grant everything the apps ask for.\n'
+    else
+        printf '\nAll profiles grant the requested entitlements.\n'
+    fi
+    return "$status"
+}
+
+if [[ "$mode" == check ]]; then
+    check_profiles && exit 0
+    exit 1
+fi
 
 status=0
 if want target; then
